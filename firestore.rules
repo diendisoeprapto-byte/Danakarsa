@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isValidCurrency(val) {
-      return val in ['IDR', 'USD'];
+      return val in ['IDR', 'USD', 'SGD', 'SAR'];
     }
 
     function isValidAssetClass(val) {
@@ -76,8 +76,10 @@ service cloud.firestore {
     function isValidMarketMap(market) {
       return market is map
         && market.keys().hasAll(['usdIdrRate', 'goldPricePerGramIdr'])
-        && market.keys().hasOnly(['usdIdrRate', 'goldPricePerGramIdr', 'lastSyncedAt', 'autoSyncEnabled'])
+        && market.keys().hasOnly(['usdIdrRate', 'sgdIdrRate', 'sarIdrRate', 'goldPricePerGramIdr', 'lastSyncedAt', 'autoSyncEnabled'])
         && market.usdIdrRate is number && market.usdIdrRate > 0 && market.usdIdrRate <= 1000000
+        && (!('sgdIdrRate' in market) || (market.sgdIdrRate is number && market.sgdIdrRate > 0 && market.sgdIdrRate <= 1000000))
+        && (!('sarIdrRate' in market) || (market.sarIdrRate is number && market.sarIdrRate > 0 && market.sarIdrRate <= 1000000))
         && market.goldPricePerGramIdr is number && market.goldPricePerGramIdr > 0 && market.goldPricePerGramIdr <= 100000000
         && (!('lastSyncedAt' in market) || (market.lastSyncedAt is string && market.lastSyncedAt.size() <= 40))
         && (!('autoSyncEnabled' in market) || market.autoSyncEnabled is bool);
@@ -307,6 +309,9 @@ service cloud.firestore {
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'expectedCagr', 'dividendYield', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'units', 'avgBuyPrice', 'currentPrice', 'expectedCagr', 'dividendYield', 'priceUpdatedDate', 'updatedAt'
             ])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(holdingId);

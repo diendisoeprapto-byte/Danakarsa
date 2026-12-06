@@ -212,6 +212,39 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  if (state.wallets.length === 0 && state.holdings.length === 0) {
+    return (
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-4">
+        <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
+          Simulator Proyeksi Membutuhkan Data Dompet &amp; Investasi
+        </h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          Belum ada data dompet maupun aset investasi yang tercatat. Silakan buat dompet kas dan tambahkan aset portofolio terlebih dahulu agar proyeksi kekayaan puluhan tahun dapat disesuaikan.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          {onNavigate && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('wallet')}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                Buka Dompet
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('investments')}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Tambah Aset Investasi
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       {/* Top Header & Horizon Controls */}

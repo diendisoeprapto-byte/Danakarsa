@@ -17,6 +17,7 @@ import { DEFAULT_FINANCE_STATE } from '../data/defaultState';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AssetClass,
+  AssetFormSubmitPayload,
   CurrencyCode,
   FinanceAppState,
   InvestmentHolding,
@@ -72,6 +73,18 @@ function sanitizeAssetMap(
 function sanitizeMarket(market: MarketAssumptions): Record<string, unknown> {
   const clean: Record<string, unknown> = {
     usdIdrRate: clampNum(market.usdIdrRate, 1, 1_000_000, DEFAULT_FINANCE_STATE.market.usdIdrRate),
+    sgdIdrRate: clampNum(
+      market.sgdIdrRate ?? 11900,
+      1,
+      1_000_000,
+      DEFAULT_FINANCE_STATE.market.sgdIdrRate ?? 11900
+    ),
+    sarIdrRate: clampNum(
+      market.sarIdrRate ?? 4250,
+      1,
+      1_000_000,
+      DEFAULT_FINANCE_STATE.market.sarIdrRate ?? 4250
+    ),
     goldPricePerGramIdr: clampNum(
       market.goldPricePerGramIdr,
       1,
@@ -963,3 +976,163 @@ export async function commitCloudTransaction(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function commitCloudAssetForm(
+  uid: string,
+  payload: AssetFormSubmitPayload,
+  currentState: FinanceAppState
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const path = `users/${safeUid}/holdings`;
+
+  try {
+    const batch = writeBatch(db);
+    const today = new Date().toISOString().slice(0, 10);
+    const usdRate = currentState.market.usdIdrRate || 16000;
+    const sgdRate = currentState.market.sgdIdrRate || 11900;
+    const sarRate = currentState.market.sarIdrRate || 4250;
+
+    const existingHolding = currentState.holdings.find(
+      (h) => (payload.holdingId && h.id === payload.holdingId) || h.ticker.toUpperCase() === payload.ticker.toUpperCase()
+    );
+
+    if (payload.mode === 'existing') {
+      if (existingHolding) {
+        const totalUnits = existingHolding.units + payload.units;
+        const weightedAvg =
+          totalUnits > 0
+            ? (existingHolding.units * existingHolding.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+            : payload.avgBuyPrice;
+
+        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), {
+          units: totalUnits,
+          avgBuyPrice: weightedAvg,
+          currentPrice: payload.currentPrice,
+          priceUpdatedDate: today,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const newHoldingId = sanitizeId(payload.holdingId || `h-${Date.now()}`, 'h');
+        batch.set(
+          doc(db, 'users', safeUid, 'holdings', newHoldingId),
+          buildHoldingWritePayload(
+            safeUid,
+            {
+              ticker: payload.ticker,
+              name: payload.name || payload.ticker,
+              assetClass: payload.assetClass,
+              currency: payload.currency,
+              units: payload.units,
+              unitLabel: payload.unitLabel,
+              avgBuyPrice: payload.avgBuyPrice,
+              currentPrice: payload.currentPrice,
+              expectedCagr: payload.expectedCagr,
+              dividendYield: payload.dividendYield,
+              updatedAt: today,
+              googleSymbol: payload.googleSymbol,
+              priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+              sourceUrl: payload.sourceUrl,
+            },
+            true
+          )
+        );
+      }
+    } else {
+      // mode === 'new_purchase'
+      const multiplier = payload.unitLabel === 'lot' ? 100 : 1;
+      const totalCostNative = payload.units * multiplier * payload.avgBuyPrice;
+
+      if (payload.walletId) {
+        const primaryWallet = currentState.wallets.find((w) => w.id === payload.walletId);
+        if (primaryWallet) {
+          let costIdr = totalCostNative;
+          if (payload.currency === 'USD') costIdr *= usdRate;
+          else if (payload.currency === 'SGD') costIdr *= sgdRate;
+          else if (payload.currency === 'SAR') costIdr *= sarRate;
+
+          const walletRate =
+            primaryWallet.currency === 'USD'
+              ? usdRate
+              : primaryWallet.currency === 'SGD'
+                ? sgdRate
+                : primaryWallet.currency === 'SAR'
+                  ? sarRate
+                  : 1;
+
+          const deductWalletUnits = costIdr / walletRate;
+          const newBal = clampNum(primaryWallet.balance - deductWalletUnits, 0, 100_000_000_000_000, 0);
+
+          batch.update(doc(db, 'users', safeUid, 'wallets', sanitizeId(primaryWallet.id, 'w')), {
+            balance: newBal,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      // Add transaction record
+      const txId = `tx-${Date.now()}`;
+      const txRecord: Omit<TransactionRecord, 'id'> = {
+        date: today,
+        type: 'buy_investment',
+        amount: totalCostNative,
+        currency: payload.currency,
+        walletId: payload.walletId ?? currentState.wallets[0]?.id ?? 'w-main',
+        category: `Beli ${payload.assetClass}`,
+        holdingId: existingHolding?.id,
+        ticker: payload.ticker,
+        assetClass: payload.assetClass,
+        units: payload.units,
+        unitPrice: payload.avgBuyPrice,
+        note: payload.note || `Beli ${payload.units} ${payload.unitLabel} ${payload.ticker}`,
+      };
+      batch.set(doc(db, 'users', safeUid, 'transactions', txId), buildTransactionWritePayload(safeUid, txRecord));
+
+      // Update or create holding
+      if (existingHolding) {
+        const totalUnits = existingHolding.units + payload.units;
+        const weightedAvg =
+          totalUnits > 0
+            ? (existingHolding.units * existingHolding.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+            : payload.avgBuyPrice;
+
+        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), {
+          units: totalUnits,
+          avgBuyPrice: weightedAvg,
+          currentPrice: payload.currentPrice,
+          priceUpdatedDate: today,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const newHoldingId = sanitizeId(payload.holdingId || `h-${Date.now()}`, 'h');
+        batch.set(
+          doc(db, 'users', safeUid, 'holdings', newHoldingId),
+          buildHoldingWritePayload(
+            safeUid,
+            {
+              ticker: payload.ticker,
+              name: payload.name || payload.ticker,
+              assetClass: payload.assetClass,
+              currency: payload.currency,
+              units: payload.units,
+              unitLabel: payload.unitLabel,
+              avgBuyPrice: payload.avgBuyPrice,
+              currentPrice: payload.currentPrice,
+              expectedCagr: payload.expectedCagr,
+              dividendYield: payload.dividendYield,
+              updatedAt: today,
+              googleSymbol: payload.googleSymbol,
+              priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+              sourceUrl: payload.sourceUrl,
+            },
+            true
+          )
+        );
+      }
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

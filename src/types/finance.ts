@@ -9,7 +9,7 @@ export type AssetClass =
   | 'emas'
   | 'e_emas';
 
-export type CurrencyCode = 'IDR' | 'USD';
+export type CurrencyCode = 'IDR' | 'USD' | 'SGD' | 'SAR';
 
 export type WalletType = 'bank' | 'rdn' | 'ewallet' | 'emergency' | 'usd_cash';
 
@@ -67,8 +67,30 @@ export interface TransactionRecord {
   note: string;
 }
 
+export interface AssetFormSubmitPayload {
+  mode: 'existing' | 'new_purchase';
+  actionType?: 'add_position' | 'edit_holding';
+  holdingId?: string;
+  assetClass: AssetClass;
+  ticker: string;
+  name: string;
+  currency: CurrencyCode;
+  units: number;
+  unitLabel: InvestmentHolding['unitLabel'];
+  avgBuyPrice: number;
+  currentPrice: number;
+  expectedCagr: number;
+  dividendYield: number;
+  walletId?: string;
+  note?: string;
+  googleSymbol?: string;
+  sourceUrl?: string;
+}
+
 export interface MarketAssumptions {
   usdIdrRate: number;
+  sgdIdrRate: number;
+  sarIdrRate: number;
   goldPricePerGramIdr: number;
   lastSyncedAt?: string;
   autoSyncEnabled?: boolean;

@@ -21,12 +21,14 @@ interface OverviewViewProps {
   state: FinanceAppState;
   onNavigate: (tab: ActiveTab) => void;
   onQuickBuy: () => void;
+  onOpenAssetModal: () => void;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   state,
   onNavigate,
   onQuickBuy,
+  onOpenAssetModal,
 }) => {
   const totals = calculatePortfolioTotals(state);
   const proj = calculateMultiDecadeProjection(state, state.projection);
@@ -128,19 +130,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onQuickBuy}
+                onClick={onOpenAssetModal}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 <Plus className="w-4 h-4" />
-                <span>Beli Investasi</span>
+                <span>+ Tambah Aset / Investasi</span>
+              </button>
+              <button
+                type="button"
+                onClick={onQuickBuy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <span>Beli (Transaksi)</span>
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('investments')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 <span>Lihat Portofolio</span>
               </button>

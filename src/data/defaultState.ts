@@ -4,17 +4,19 @@ export const STORAGE_KEY = 'danakarsa_finance_state_v1';
 
 export const DEFAULT_FINANCE_STATE: FinanceAppState = {
   market: {
-    usdIdrRate: 16250,
+    usdIdrRate: 16000,
+    sgdIdrRate: 11900,
+    sarIdrRate: 4250,
     goldPricePerGramIdr: 1585000,
   },
   wallets: [
     {
-      id: 'w-bca',
-      name: 'Rekening Operasional BCA',
+      id: 'w-main',
+      name: 'Kas & Rekening Utama',
       type: 'bank',
       currency: 'IDR',
       balance: 24500000,
-      institution: 'Bank Central Asia',
+      institution: 'Bank Syariah',
     },
     {
       id: 'w-emergency',
@@ -25,12 +27,52 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       institution: 'Bank Jago Syariah',
     },
     {
+      id: 'w-rdn',
+      name: 'RDN (Kas Investasi)',
+      type: 'rdn',
+      currency: 'IDR',
+      balance: 15000000,
+      institution: 'Sekuritas Syariah',
+    },
+    {
+      id: 'w-emas',
+      name: 'Tabungan Emas',
+      type: 'bank',
+      currency: 'IDR',
+      balance: 12500000,
+      institution: 'Pegadaian / e-Mas',
+    },
+    {
       id: 'w-usd',
-      name: 'Kas Broker US (USD)',
+      name: 'Tabungan Valas USD',
       type: 'usd_cash',
       currency: 'USD',
       balance: 850,
-      institution: 'Interactive / Pluang USD',
+      institution: 'Broker Global (USD)',
+    },
+    {
+      id: 'w-sgd',
+      name: 'Tabungan Valas SGD',
+      type: 'usd_cash',
+      currency: 'SGD',
+      balance: 1500,
+      institution: 'Bank DBS / OCBC (SGD)',
+    },
+    {
+      id: 'w-zakat',
+      name: 'Pos Zakat & Sedekah',
+      type: 'bank',
+      currency: 'IDR',
+      balance: 2500000,
+      institution: 'Amal Syariah',
+    },
+    {
+      id: 'w-cash',
+      name: 'Dompet Tunai (Cash)',
+      type: 'ewallet',
+      currency: 'IDR',
+      balance: 1500000,
+      institution: 'Dompet Fisik / QRIS',
     },
   ],
   holdings: [

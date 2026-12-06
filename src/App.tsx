@@ -23,6 +23,7 @@ import {
 import { auth, googleProvider } from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
+  commitCloudAssetForm,
   commitCloudTransaction,
   createCloudWallet,
   deleteCloudHolding,
@@ -41,8 +42,12 @@ import {
   updateCloudWalletBalance,
 } from './services/firestoreSync';
 import { fetchBatchGoogleQuotes, logoutSession } from './services/googleFinanceClient';
+import { AssetFormModal } from './components/AssetFormModal';
+import { ASSET_CLASS_MAP, toIDR } from './utils/financeMath';
 import {
   AssetClass,
+  AssetFormSubmitPayload,
+  CurrencyCode,
   FinanceAppState,
   InvestmentHolding,
   ProjectionConfig,
@@ -99,6 +104,9 @@ export default function App() {
   const [txInitialType, setTxInitialType] = useState<TransactionType>('buy_investment');
   const [txPresetAssetClass, setTxPresetAssetClass] = useState<AssetClass | undefined>(undefined);
   const [txPresetHoldingId, setTxPresetHoldingId] = useState<string | undefined>(undefined);
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [assetPresetClass, setAssetPresetClass] = useState<AssetClass | undefined>(undefined);
+  const [assetPresetHolding, setAssetPresetHolding] = useState<InvestmentHolding | undefined>(undefined);
   const [backupOpen, setBackupOpen] = useState(false);
 
   const isCloudMode = Boolean(firebaseUser);
@@ -494,6 +502,164 @@ export default function App() {
     }));
   };
 
+  const openAssetModal = (ac?: AssetClass, holding?: InvestmentHolding) => {
+    setAssetPresetClass(ac);
+    setAssetPresetHolding(holding);
+    setAssetModalOpen(true);
+  };
+
+  const handleAssetFormSubmit = (payload: AssetFormSubmitPayload) => {
+    if (cloudUid) {
+      void commitCloudAssetForm(cloudUid, payload, stateRef.current);
+      return;
+    }
+
+    setState((prev) => {
+      let nextHoldings = [...prev.holdings];
+      let nextWallets = [...prev.wallets];
+      let nextTransactions = [...prev.transactions];
+      const today = new Date().toISOString().slice(0, 10);
+
+      if (payload.mode === 'existing') {
+        const existing = nextHoldings.find(
+          (h) => h.id === payload.holdingId || h.ticker === payload.ticker
+        );
+        if (existing) {
+          const totalUnits = existing.units + payload.units;
+          const weightedAvg =
+            totalUnits > 0
+              ? (existing.units * existing.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+              : payload.avgBuyPrice;
+          nextHoldings = nextHoldings.map((h) =>
+            h.id === existing.id
+              ? {
+                  ...h,
+                  units: totalUnits,
+                  avgBuyPrice: weightedAvg,
+                  currentPrice: payload.currentPrice,
+                  updatedAt: today,
+                }
+              : h
+          );
+        } else {
+          const created: InvestmentHolding = {
+            id: `h-${Date.now()}`,
+            ticker: payload.ticker,
+            name: payload.name,
+            assetClass: payload.assetClass,
+            currency: payload.currency,
+            units: payload.units,
+            unitLabel: payload.unitLabel,
+            avgBuyPrice: payload.avgBuyPrice,
+            currentPrice: payload.currentPrice,
+            expectedCagr: payload.expectedCagr,
+            dividendYield: payload.dividendYield,
+            updatedAt: today,
+            googleSymbol: payload.googleSymbol,
+            priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+            sourceUrl: payload.sourceUrl,
+          };
+          nextHoldings = [created, ...nextHoldings];
+        }
+      } else {
+        const multiplier = payload.unitLabel === 'lot' ? 100 : 1;
+        const totalCostNative = payload.units * multiplier * payload.avgBuyPrice;
+
+        if (payload.walletId) {
+          const targetW = nextWallets.find((w) => w.id === payload.walletId);
+          if (targetW) {
+            const costIdr = toIDR(
+              totalCostNative,
+              payload.currency,
+              prev.market.usdIdrRate,
+              prev.market.sgdIdrRate ?? 11900,
+              prev.market.sarIdrRate ?? 4250
+            );
+            const walletRate =
+              targetW.currency === 'USD'
+                ? prev.market.usdIdrRate
+                : targetW.currency === 'SGD'
+                  ? prev.market.sgdIdrRate ?? 11900
+                  : targetW.currency === 'SAR'
+                    ? prev.market.sarIdrRate ?? 4250
+                    : 1;
+            const deductWalletUnits = costIdr / walletRate;
+            nextWallets = nextWallets.map((w) =>
+              w.id === targetW.id ? { ...w, balance: Math.max(0, w.balance - deductWalletUnits) } : w
+            );
+          }
+        }
+
+        const txRecord: TransactionRecord = {
+          id: `tx-${Date.now()}`,
+          date: today,
+          type: 'buy_investment',
+          amount: totalCostNative,
+          currency: payload.currency,
+          walletId: payload.walletId ?? prev.wallets[0]?.id ?? 'w-main',
+          category: `Beli ${ASSET_CLASS_MAP[payload.assetClass].shortLabel}`,
+          holdingId: payload.holdingId,
+          ticker: payload.ticker,
+          assetClass: payload.assetClass,
+          units: payload.units,
+          unitPrice: payload.avgBuyPrice,
+          note: payload.note || `Pembelian baru ${payload.units} ${payload.unitLabel} ${payload.ticker}`,
+        };
+        nextTransactions = [txRecord, ...nextTransactions];
+
+        const existing = nextHoldings.find(
+          (h) => h.id === payload.holdingId || h.ticker === payload.ticker
+        );
+        if (existing) {
+          const totalUnits = existing.units + payload.units;
+          const weightedAvg =
+            totalUnits > 0
+              ? (existing.units * existing.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+              : payload.avgBuyPrice;
+          nextHoldings = nextHoldings.map((h) =>
+            h.id === existing.id
+              ? {
+                  ...h,
+                  units: totalUnits,
+                  avgBuyPrice: weightedAvg,
+                  currentPrice: payload.currentPrice,
+                  updatedAt: today,
+                }
+              : h
+          );
+        } else {
+          const created: InvestmentHolding = {
+            id: `h-${Date.now()}`,
+            ticker: payload.ticker,
+            name: payload.name,
+            assetClass: payload.assetClass,
+            currency: payload.currency,
+            units: payload.units,
+            unitLabel: payload.unitLabel,
+            avgBuyPrice: payload.avgBuyPrice,
+            currentPrice: payload.currentPrice,
+            expectedCagr: payload.expectedCagr,
+            dividendYield: payload.dividendYield,
+            updatedAt: today,
+            googleSymbol: payload.googleSymbol,
+            priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+            sourceUrl: payload.sourceUrl,
+          };
+          nextHoldings = [created, ...nextHoldings];
+        }
+      }
+
+      const nextState = {
+        ...prev,
+        wallets: nextWallets,
+        holdings: nextHoldings,
+        transactions: nextTransactions,
+      };
+      saveFinanceState(nextState);
+      return nextState;
+    });
+  };
+
   const handleDeleteHolding = (holdingId: string) => {
     if (cloudUid) {
       void deleteCloudHolding(cloudUid, holdingId);
@@ -579,16 +745,25 @@ export default function App() {
       const txId = `tx-${Date.now()}`;
       const today = payload.date;
 
-      const adjustWallet = (id: string, delta: number, txCurrency: 'IDR' | 'USD') => {
+      const adjustWallet = (id: string, delta: number, txCurrency: CurrencyCode) => {
         nextWallets = nextWallets.map((w) => {
           if (w.id !== id) return w;
-          let convertedDelta = delta;
-          if (w.currency !== txCurrency) {
-            convertedDelta =
-              txCurrency === 'USD'
-                ? delta * prev.market.usdIdrRate
-                : delta / prev.market.usdIdrRate;
-          }
+          const deltaIdr = toIDR(
+            delta,
+            txCurrency,
+            prev.market.usdIdrRate,
+            prev.market.sgdIdrRate ?? 11900,
+            prev.market.sarIdrRate ?? 4250
+          );
+          const walletRate =
+            w.currency === 'USD'
+              ? prev.market.usdIdrRate
+              : w.currency === 'SGD'
+                ? prev.market.sgdIdrRate ?? 11900
+                : w.currency === 'SAR'
+                  ? prev.market.sarIdrRate ?? 4250
+                  : 1;
+          const convertedDelta = deltaIdr / walletRate;
           return { ...w, balance: Math.max(0, w.balance + convertedDelta) };
         });
       };
@@ -916,6 +1091,7 @@ export default function App() {
                 state={state}
                 onNavigate={setActiveTab}
                 onQuickBuy={() => openTransactionModal('buy_investment')}
+                onOpenAssetModal={() => openAssetModal()}
               />
             )}
 
@@ -979,6 +1155,7 @@ export default function App() {
                 onSyncGoogleFinance={() => void syncMarketQuotes()}
                 onToggleAutoSync={handleToggleAutoSync}
                 onOpenBuyModal={(ac, hId) => openTransactionModal('buy_investment', ac, hId)}
+                onOpenAssetModal={(ac, holding) => openAssetModal(ac, holding)}
                 onOpenSellModal={(holding) =>
                   openTransactionModal('sell_investment', holding.assetClass, holding.id)
                 }
@@ -1012,6 +1189,16 @@ export default function App() {
         presetHoldingId={txPresetHoldingId}
         onClose={() => setTxModalOpen(false)}
         onSubmit={handleTransactionSubmit}
+      />
+
+      <AssetFormModal
+        isOpen={assetModalOpen}
+        state={state}
+        authToken={activeApiToken}
+        presetAssetClass={assetPresetClass}
+        presetHolding={assetPresetHolding}
+        onClose={() => setAssetModalOpen(false)}
+        onSubmit={handleAssetFormSubmit}
       />
 
       <BackupModal

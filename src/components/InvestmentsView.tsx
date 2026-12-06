@@ -18,6 +18,7 @@ interface InvestmentsViewProps {
   onSyncGoogleFinance: () => void;
   onToggleAutoSync: (enabled: boolean) => void;
   onOpenBuyModal: (presetAssetClass?: AssetClass, presetHoldingId?: string) => void;
+  onOpenAssetModal: (presetAssetClass?: AssetClass, presetHolding?: InvestmentHolding) => void;
   onOpenSellModal: (holding: InvestmentHolding) => void;
   onUpdateHoldingPrice: (holdingId: string, newPrice: number) => void;
   onDeleteHolding: (holdingId: string) => void;
@@ -31,6 +32,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   onSyncGoogleFinance,
   onToggleAutoSync,
   onOpenBuyModal,
+  onOpenAssetModal,
   onOpenSellModal,
   onUpdateHoldingPrice,
   onDeleteHolding,
@@ -110,14 +112,23 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onOpenBuyModal()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Beli / Tambah Aset</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenAssetModal()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Tambah Aset / Investasi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenBuyModal()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <span>Transaksi Beli</span>
+              </button>
+            </div>
           </div>
 
           {/* 9 Asset Classes Quick Summary Grid */}
@@ -449,10 +460,11 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onOpenBuyModal(h.assetClass, h.id)}
+                            onClick={() => onOpenAssetModal(h.assetClass, h)}
                             className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            title="Tambah Unit / Rata-rata"
                           >
-                            Beli
+                            + Tambah Unit
                           </button>
                           <button
                             type="button"

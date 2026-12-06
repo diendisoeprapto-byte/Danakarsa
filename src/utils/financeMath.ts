@@ -160,8 +160,25 @@ export function formatUSD(amount: number): string {
   }).format(amount);
 }
 
+export function formatSGD(amount: number): string {
+  return `S$ ${new Intl.NumberFormat('en-SG', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount)}`;
+}
+
+export function formatSAR(amount: number): string {
+  return `SAR ${new Intl.NumberFormat('ar-SA', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount)}`;
+}
+
 export function formatCurrency(amount: number, currency: CurrencyCode): string {
-  return currency === 'USD' ? formatUSD(amount) : formatIDR(amount);
+  if (currency === 'USD') return formatUSD(amount);
+  if (currency === 'SGD') return formatSGD(amount);
+  if (currency === 'SAR') return formatSAR(amount);
+  return formatIDR(amount);
 }
 
 export function formatPct(value: number, showSign = false): string {
@@ -171,12 +188,27 @@ export function formatPct(value: number, showSign = false): string {
   return formatted;
 }
 
-export function toIDR(amount: number, currency: CurrencyCode, usdIdrRate: number): number {
-  return currency === 'USD' ? amount * usdIdrRate : amount;
+export function toIDR(
+  amount: number,
+  currency: CurrencyCode,
+  usdIdrRate: number,
+  sgdIdrRate = 11900,
+  sarIdrRate = 4250
+): number {
+  if (currency === 'USD') return amount * usdIdrRate;
+  if (currency === 'SGD') return amount * sgdIdrRate;
+  if (currency === 'SAR') return amount * sarIdrRate;
+  return amount;
 }
 
 export function getWalletBalanceIDR(wallet: WalletAccount, market: MarketAssumptions): number {
-  return toIDR(wallet.balance, wallet.currency, market.usdIdrRate);
+  return toIDR(
+    wallet.balance,
+    wallet.currency,
+    market.usdIdrRate,
+    market.sgdIdrRate ?? 11900,
+    market.sarIdrRate ?? 4250
+  );
 }
 
 export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssumptions) {
@@ -184,8 +216,20 @@ export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssu
   const effectiveUnits = holding.units * multiplier;
   const costBasisNative = effectiveUnits * holding.avgBuyPrice;
   const marketValueNative = effectiveUnits * holding.currentPrice;
-  const costBasisIdr = toIDR(costBasisNative, holding.currency, market.usdIdrRate);
-  const marketValueIdr = toIDR(marketValueNative, holding.currency, market.usdIdrRate);
+  const costBasisIdr = toIDR(
+    costBasisNative,
+    holding.currency,
+    market.usdIdrRate,
+    market.sgdIdrRate ?? 11900,
+    market.sarIdrRate ?? 4250
+  );
+  const marketValueIdr = toIDR(
+    marketValueNative,
+    holding.currency,
+    market.usdIdrRate,
+    market.sgdIdrRate ?? 11900,
+    market.sarIdrRate ?? 4250
+  );
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
   const estimatedAnnualIncomeIdr = marketValueIdr * (holding.dividendYield / 100);

@@ -99,6 +99,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setSourceUrl(undefined);
     setType(initialType);
     setDate(todayStr);
+    if (state.wallets.length > 0) {
+      setWalletId(state.wallets[0].id);
+      setTargetWalletId(state.wallets[1]?.id ?? state.wallets[0].id);
+    }
     if (initialType === 'expense') {
       setCategory('Kebutuhan Rumah Tangga');
     } else if (initialType === 'income') {
