@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type ActiveTab = 'overview' | 'wallet' | 'investments' | 'projection';
+export type ActiveTab = 'overview' | 'wallet' | 'income' | 'expenses' | 'investments' | 'projection';
 
 interface HeaderBarProps {
   activeTab: ActiveTab;
@@ -11,6 +11,8 @@ interface HeaderBarProps {
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'overview', label: 'Ringkasan' },
   { id: 'wallet', label: 'Dompet' },
+  { id: 'income', label: 'Pendapatan' },
+  { id: 'expenses', label: 'Pengeluaran' },
   { id: 'investments', label: 'Investasi' },
   { id: 'projection', label: 'Proyeksi' },
 ];
@@ -22,7 +24,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md">
-      <div className="mx-auto flex h-12 md:h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-12 md:h-16 max-w-7xl items-center justify-between gap-6 lg:gap-8 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Bold & elegant brand wordmark */}
         <a
           href="#ringkasan"
@@ -40,8 +42,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </span>
         </a>
 
-        {/* Zone 2: 4 concise single-line navigation links */}
-        <nav aria-label="Navigasi utama" className="hidden md:flex items-center gap-7">
+        {/* Zone 2: Concise single-line navigation links */}
+        <nav aria-label="Navigasi utama" className="hidden md:flex items-center gap-5 lg:gap-6">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (

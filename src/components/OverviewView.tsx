@@ -4,11 +4,14 @@ import { FinanceAppState } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
   ASSET_CLASS_MAP,
+  calculateExpenseSummary,
+  calculateIncomeSummary,
   calculateMultiDecadeProjection,
   calculatePortfolioTotals,
   formatCompactIDR,
   formatCurrency,
   formatIDR,
+  formatMonthLabel,
   formatPct,
   toIDR,
 } from '../utils/financeMath';
@@ -27,15 +30,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 }) => {
   const totals = calculatePortfolioTotals(state);
   const proj = calculateMultiDecadeProjection(state, state.projection);
+  const expenseSummary = calculateExpenseSummary(state, totals.activeCashflowMonth);
+  const incomeSummary = calculateIncomeSummary(state, totals.activeCashflowMonth);
+  const topExpenseCategory = expenseSummary.byCategory[0];
+  const topIncomeCategory = incomeSummary.byCategory[0];
 
   const savingsRate =
     totals.monthlyIncomeIdr > 0
       ? ((totals.monthlyIncomeIdr - totals.monthlyExpenseIdr) / totals.monthlyIncomeIdr) * 100
       : 0;
+  const effectiveEmergencyBase =
+    totals.monthlyExpenseIdr > 0
+      ? totals.monthlyExpenseIdr
+      : state.projection.monthlyExpenseBaseIdr;
   const emergencyMonths =
-    state.projection.monthlyExpenseBaseIdr > 0
-      ? totals.emergencyCashIdr / state.projection.monthlyExpenseBaseIdr
-      : 0;
+    effectiveEmergencyBase > 0 ? totals.emergencyCashIdr / effectiveEmergencyBase : 0;
 
   const cashPct =
     totals.totalNetWorthIdr > 0 ? (totals.totalCashIdr / totals.totalNetWorthIdr) * 100 : 0;
@@ -77,7 +86,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600 dark:text-slate-300">
               <span>
-                Kas &amp; RDN:{' '}
+                Kas &amp; Dompet:{' '}
                 <strong className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {formatIDR(totals.totalCashIdr)}
                 </strong>{' '}
@@ -196,22 +205,46 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* 4-Column Financial Health Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Pemasukan Tercatat</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Pemasukan Tercatat</p>
+            <button
+              type="button"
+              onClick={() => onNavigate('income')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+            >
+              Rincian
+            </button>
+          </div>
           <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
             {formatIDR(totals.monthlyIncomeIdr)}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Arus kas masuk pada buku kas
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+            {!totals.hasSavingsData
+              ? 'Belum ada data tabungan'
+              : topIncomeCategory
+                ? `Terbesar: ${topIncomeCategory.category} · ${formatMonthLabel(totals.activeCashflowMonth)}`
+                : `Periode ${formatMonthLabel(totals.activeCashflowMonth)}`}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Pengeluaran &amp; Rasio Tabungan</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Pengeluaran Bulanan</p>
+            <button
+              type="button"
+              onClick={() => onNavigate('expenses')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+            >
+              Rincian
+            </button>
+          </div>
           <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
             {formatIDR(totals.monthlyExpenseIdr)}
           </p>
-          <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-            Savings Rate: {savingsRate.toFixed(1)}% (ideal ≥ 20%)
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+            {topExpenseCategory
+              ? `Terbesar: ${topExpenseCategory.category} · Savings ${savingsRate.toFixed(0)}%`
+              : `Savings Rate: ${savingsRate.toFixed(1)}% (ideal ≥ 20%)`}
           </p>
         </div>
 

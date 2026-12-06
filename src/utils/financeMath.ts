@@ -246,15 +246,26 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
   const portfolioWeightedCagr =
     totalInvestmentValueIdr > 0 ? weightedCagrNumerator / totalInvestmentValueIdr : 9.0;
 
-  // Monthly cashflow (latest 30 days / current month or average from recorded tx)
-  const monthlyIncomeIdr = state.transactions
-    .filter((t) => t.type === 'income')
-    .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0);
+  // Monthly cashflow scoped to the latest active income/expense month when available
+  const cashflowMonths = state.transactions
+    .filter((t) => (t.type === 'income' || t.type === 'expense') && t.date.length >= 7)
+    .map((t) => t.date.slice(0, 7))
+    .sort((a, b) => b.localeCompare(a));
+  const activeCashflowMonth = cashflowMonths[0] ?? new Date().toISOString().slice(0, 7);
+
+  // Ensure pemasukan is strictly 0 when there is no tabungan/savings balance yet
+  const hasSavingsData = state.wallets.length > 0 && totalCashIdr > 0;
+
+  const monthlyIncomeIdr = hasSavingsData
+    ? state.transactions
+        .filter((t) => t.type === 'income' && t.date.startsWith(activeCashflowMonth))
+        .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0)
+    : 0;
   const monthlyExpenseIdr = state.transactions
-    .filter((t) => t.type === 'expense')
+    .filter((t) => t.type === 'expense' && t.date.startsWith(activeCashflowMonth))
     .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0);
   const monthlyInvestedIdr = state.transactions
-    .filter((t) => t.type === 'buy_investment')
+    .filter((t) => t.type === 'buy_investment' && t.date.startsWith(activeCashflowMonth))
     .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0);
 
   return {
@@ -268,9 +279,412 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
     totalAnnualYieldIdr,
     portfolioWeightedCagr,
     byAssetClass,
+    hasSavingsData,
+    activeCashflowMonth,
     monthlyIncomeIdr,
     monthlyExpenseIdr,
     monthlyInvestedIdr,
+  };
+}
+
+export const EXPENSE_CATEGORY_PRESETS: string[] = [
+  'Kebutuhan Rumah Tangga',
+  'Pendidikan Anak',
+  'Zakat, Infak & Sedekah',
+  'Kesehatan & Proteksi',
+  'Transportasi & Utilitas',
+  'Keluarga & Gaya Hidup',
+  'Cicilan & Kewajiban',
+  'Lainnya',
+];
+
+const EXPENSE_COLOR_PALETTE = [
+  '#059669',
+  '#0284c7',
+  '#d97706',
+  '#4f46e5',
+  '#0d9488',
+  '#e11d48',
+  '#475569',
+  '#7c3aed',
+];
+
+export function formatMonthLabel(monthKey: string): string {
+  if (monthKey === 'all') return 'Semua Periode';
+  const parts = monthKey.split('-');
+  if (parts.length !== 2) return monthKey;
+  const year = Number(parts[0]);
+  const monthIdx = Number(parts[1]) - 1;
+  if (!Number.isFinite(year) || monthIdx < 0 || monthIdx > 11) return monthKey;
+  const d = new Date(year, monthIdx, 1);
+  return d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+}
+
+export function getAvailableExpenseMonths(state: FinanceAppState): string[] {
+  const set = new Set<string>();
+  for (const tx of state.transactions) {
+    if ((tx.type === 'expense' || tx.type === 'income') && tx.date.length >= 7) {
+      set.add(tx.date.slice(0, 7));
+    }
+  }
+  return Array.from(set).sort((a, b) => b.localeCompare(a));
+}
+
+export function getDefaultExpenseMonth(state: FinanceAppState): string {
+  const expenseMonths = state.transactions
+    .filter((t) => t.type === 'expense' && t.date.length >= 7)
+    .map((t) => t.date.slice(0, 7))
+    .sort((a, b) => b.localeCompare(a));
+  if (expenseMonths.length > 0) return expenseMonths[0];
+  const anyMonths = getAvailableExpenseMonths(state);
+  return anyMonths[0] ?? 'all';
+}
+
+export interface ExpenseCategorySummary {
+  category: string;
+  totalIdr: number;
+  count: number;
+  pct: number;
+  color: string;
+}
+
+export interface ExpenseWalletSummary {
+  walletId: string;
+  walletName: string;
+  institution: string;
+  totalIdr: number;
+  count: number;
+  pct: number;
+}
+
+export function calculateExpenseSummary(state: FinanceAppState, monthKey: string | 'all') {
+  const matchesPeriod = (dateStr: string) =>
+    monthKey === 'all' ? true : dateStr.startsWith(monthKey);
+
+  const expenses = state.transactions
+    .filter((t) => t.type === 'expense' && matchesPeriod(t.date))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const incomes = state.transactions.filter((t) => t.type === 'income' && matchesPeriod(t.date));
+  const investments = state.transactions.filter(
+    (t) => t.type === 'buy_investment' && matchesPeriod(t.date)
+  );
+
+  const rate = state.market.usdIdrRate;
+  const totalCashIdr = state.wallets.reduce(
+    (sum, w) => sum + getWalletBalanceIDR(w, state.market),
+    0
+  );
+  const hasSavingsData = state.wallets.length > 0 && totalCashIdr > 0;
+
+  const totalExpenseIdr = expenses.reduce(
+    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    0
+  );
+  const totalIncomeIdr = hasSavingsData
+    ? incomes.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0)
+    : 0;
+  const totalInvestedIdr = investments.reduce(
+    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    0
+  );
+
+  const distinctExpenseMonths = new Set(
+    expenses.map((e) => e.date.slice(0, 7)).filter((m) => m.length === 7)
+  );
+  const effectiveMonthlyExpenseIdr =
+    monthKey === 'all'
+      ? totalExpenseIdr / Math.max(1, distinctExpenseMonths.size)
+      : totalExpenseIdr;
+  const effectiveMonthlyIncomeIdr =
+    monthKey === 'all'
+      ? totalIncomeIdr /
+        Math.max(
+          1,
+          new Set(incomes.map((i) => i.date.slice(0, 7)).filter((m) => m.length === 7)).size
+        )
+      : totalIncomeIdr;
+
+  const netCashflowIdr = totalIncomeIdr - totalExpenseIdr;
+  const expenseRatioPct = totalIncomeIdr > 0 ? (totalExpenseIdr / totalIncomeIdr) * 100 : 0;
+
+  let zakatAndSedekahIdr = 0;
+  const categoryMap = new Map<string, { totalIdr: number; count: number }>();
+  const walletMap = new Map<string, { totalIdr: number; count: number }>();
+
+  for (const tx of expenses) {
+    const idr = toIDR(tx.amount, tx.currency, rate);
+    const cat = tx.category.trim() || 'Lainnya';
+    const lowerCat = cat.toLowerCase();
+    if (
+      lowerCat.includes('zakat') ||
+      lowerCat.includes('infak') ||
+      lowerCat.includes('infaq') ||
+      lowerCat.includes('sedekah') ||
+      lowerCat.includes('wakaf') ||
+      lowerCat.includes('shadaqah')
+    ) {
+      zakatAndSedekahIdr += idr;
+    }
+
+    const prevCat = categoryMap.get(cat) ?? { totalIdr: 0, count: 0 };
+    categoryMap.set(cat, { totalIdr: prevCat.totalIdr + idr, count: prevCat.count + 1 });
+
+    const prevWal = walletMap.get(tx.walletId) ?? { totalIdr: 0, count: 0 };
+    walletMap.set(tx.walletId, { totalIdr: prevWal.totalIdr + idr, count: prevWal.count + 1 });
+  }
+
+  const byCategory: ExpenseCategorySummary[] = Array.from(categoryMap.entries())
+    .sort((a, b) => b[1].totalIdr - a[1].totalIdr)
+    .map(([category, info], idx) => ({
+      category,
+      totalIdr: info.totalIdr,
+      count: info.count,
+      pct: totalExpenseIdr > 0 ? (info.totalIdr / totalExpenseIdr) * 100 : 0,
+      color: EXPENSE_COLOR_PALETTE[idx % EXPENSE_COLOR_PALETTE.length],
+    }));
+
+  const byWallet: ExpenseWalletSummary[] = Array.from(walletMap.entries())
+    .sort((a, b) => b[1].totalIdr - a[1].totalIdr)
+    .map(([walletId, info]) => {
+      const w = state.wallets.find((item) => item.id === walletId);
+      return {
+        walletId,
+        walletName: w?.name ?? 'Dompet Lainnya / Dihapus',
+        institution: w?.institution ?? 'Eksternal',
+        totalIdr: info.totalIdr,
+        count: info.count,
+        pct: totalExpenseIdr > 0 ? (info.totalIdr / totalExpenseIdr) * 100 : 0,
+      };
+    });
+
+  return {
+    expenses,
+    totalExpenseIdr,
+    totalIncomeIdr,
+    totalInvestedIdr,
+    effectiveMonthlyExpenseIdr,
+    effectiveMonthlyIncomeIdr,
+    netCashflowIdr,
+    expenseRatioPct,
+    zakatAndSedekahIdr,
+    byCategory,
+    byWallet,
+  };
+}
+
+export const INCOME_CATEGORY_PRESETS: string[] = [
+  'Gaji Bulanan',
+  'Usaha & Freelance',
+  'Bonus & THR',
+  'Bagi Hasil / Dividen',
+  'Sewa & Aset Produktif',
+  'Hadiah & Hibah',
+  'Lainnya',
+];
+
+export function getDefaultIncomeMonth(state: FinanceAppState): string {
+  const incomeMonths = state.transactions
+    .filter((t) => t.type === 'income' && t.date.length >= 7)
+    .map((t) => t.date.slice(0, 7))
+    .sort((a, b) => b.localeCompare(a));
+  if (incomeMonths.length > 0) return incomeMonths[0];
+  const anyMonths = getAvailableExpenseMonths(state);
+  return anyMonths[0] ?? 'all';
+}
+
+export function calculateIncomeSummary(state: FinanceAppState, monthKey: string | 'all') {
+  const matchesPeriod = (dateStr: string) =>
+    monthKey === 'all' ? true : dateStr.startsWith(monthKey);
+
+  const totals = calculatePortfolioTotals(state);
+  const hasSavingsData = totals.hasSavingsData;
+  const rate = state.market.usdIdrRate;
+
+  const rawIncomes = state.transactions
+    .filter((t) => t.type === 'income' && matchesPeriod(t.date))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  // Enforce strict 0 income when no tabungan/wallet balance exists
+  const incomes = hasSavingsData ? rawIncomes : [];
+
+  const expenses = state.transactions.filter((t) => t.type === 'expense' && matchesPeriod(t.date));
+  const investments = state.transactions.filter(
+    (t) => t.type === 'buy_investment' && matchesPeriod(t.date)
+  );
+  const sales = state.transactions.filter(
+    (t) => t.type === 'sell_investment' && matchesPeriod(t.date)
+  );
+
+  const totalIncomeIdr = incomes.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0);
+  const totalExpenseIdr = expenses.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0);
+  const totalInvestedIdr = investments.reduce(
+    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    0
+  );
+  const totalRealizedSellIdr = sales.reduce(
+    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    0
+  );
+
+  const distinctIncomeMonths = new Set(
+    incomes.map((i) => i.date.slice(0, 7)).filter((m) => m.length === 7)
+  );
+  const distinctExpenseMonths = new Set(
+    expenses.map((e) => e.date.slice(0, 7)).filter((m) => m.length === 7)
+  );
+
+  const effectiveMonthlyIncomeIdr =
+    monthKey === 'all'
+      ? totalIncomeIdr / Math.max(1, distinctIncomeMonths.size)
+      : totalIncomeIdr;
+  const effectiveMonthlyExpenseIdr =
+    monthKey === 'all'
+      ? totalExpenseIdr / Math.max(1, distinctExpenseMonths.size)
+      : totalExpenseIdr;
+
+  const netSurplusIdr = totalIncomeIdr - totalExpenseIdr;
+  const savingsRatePct =
+    totalIncomeIdr > 0 ? ((totalIncomeIdr - totalExpenseIdr) / totalIncomeIdr) * 100 : 0;
+  const monthlyPassiveYieldIdr = totals.totalAnnualYieldIdr / 12;
+  const zakatPenghasilanEstimateIdr = totalIncomeIdr * 0.025;
+  const recommendedDca30PctIdr = Math.round(effectiveMonthlyIncomeIdr * 0.3);
+
+  const categoryMap = new Map<string, { totalIdr: number; count: number }>();
+  const walletMap = new Map<string, { totalIdr: number; count: number }>();
+
+  for (const tx of incomes) {
+    const idr = toIDR(tx.amount, tx.currency, rate);
+    const cat = tx.category.trim() || 'Lainnya';
+
+    const prevCat = categoryMap.get(cat) ?? { totalIdr: 0, count: 0 };
+    categoryMap.set(cat, { totalIdr: prevCat.totalIdr + idr, count: prevCat.count + 1 });
+
+    const prevWal = walletMap.get(tx.walletId) ?? { totalIdr: 0, count: 0 };
+    walletMap.set(tx.walletId, { totalIdr: prevWal.totalIdr + idr, count: prevWal.count + 1 });
+  }
+
+  const byCategory: ExpenseCategorySummary[] = Array.from(categoryMap.entries())
+    .sort((a, b) => b[1].totalIdr - a[1].totalIdr)
+    .map(([category, info], idx) => ({
+      category,
+      totalIdr: info.totalIdr,
+      count: info.count,
+      pct: totalIncomeIdr > 0 ? (info.totalIdr / totalIncomeIdr) * 100 : 0,
+      color: EXPENSE_COLOR_PALETTE[idx % EXPENSE_COLOR_PALETTE.length],
+    }));
+
+  const byWallet: ExpenseWalletSummary[] = Array.from(walletMap.entries())
+    .sort((a, b) => b[1].totalIdr - a[1].totalIdr)
+    .map(([walletId, info]) => {
+      const w = state.wallets.find((item) => item.id === walletId);
+      return {
+        walletId,
+        walletName: w?.name ?? 'Dompet Lainnya / Dihapus',
+        institution: w?.institution ?? 'Eksternal',
+        totalIdr: info.totalIdr,
+        count: info.count,
+        pct: totalIncomeIdr > 0 ? (info.totalIdr / totalIncomeIdr) * 100 : 0,
+      };
+    });
+
+  return {
+    hasSavingsData,
+    incomes,
+    totalIncomeIdr,
+    totalExpenseIdr,
+    totalInvestedIdr,
+    totalRealizedSellIdr,
+    effectiveMonthlyIncomeIdr,
+    effectiveMonthlyExpenseIdr,
+    netSurplusIdr,
+    savingsRatePct,
+    monthlyPassiveYieldIdr,
+    zakatPenghasilanEstimateIdr,
+    recommendedDca30PctIdr,
+    byCategory,
+    byWallet,
+  };
+}
+
+const DEFAULT_CUSTOM_ALLOCATION_TEMPLATE: Record<AssetClass, number> = {
+  saham_idx: 25,
+  saham_us: 20,
+  saham: 5,
+  etf: 20,
+  rdpu: 10,
+  rdpo: 5,
+  rdpt: 5,
+  emas: 5,
+  e_emas: 5,
+};
+
+export function isDefaultCustomAllocation(alloc: Record<AssetClass, number>): boolean {
+  return ASSET_CLASS_LIST.every(
+    (ac) => Math.round(alloc[ac.id] ?? 0) === DEFAULT_CUSTOM_ALLOCATION_TEMPLATE[ac.id]
+  );
+}
+
+export function buildHoldingsAllocationSnapshot(state: FinanceAppState) {
+  const totals = calculatePortfolioTotals(state);
+  const allocationPct = {} as Record<AssetClass, number>;
+  const exactPct = {} as Record<AssetClass, number>;
+  const assetClassCagr = {} as Record<AssetClass, number>;
+  const tickersByClass = {} as Record<AssetClass, string[]>;
+  const heldClasses: AssetClass[] = [];
+
+  for (const ac of ASSET_CLASS_LIST) {
+    const classHoldings = state.holdings.filter((h) => h.assetClass === ac.id);
+    tickersByClass[ac.id] = classHoldings.map((h) => h.ticker);
+
+    const val = totals.byAssetClass[ac.id].valueIdr;
+    if (totals.byAssetClass[ac.id].count > 0) {
+      heldClasses.push(ac.id);
+    }
+
+    const rawPct =
+      totals.totalInvestmentValueIdr > 0 ? (val / totals.totalInvestmentValueIdr) * 100 : 0;
+    exactPct[ac.id] = rawPct;
+    allocationPct[ac.id] = Math.floor(rawPct);
+
+    if (val > 0 && classHoldings.length > 0) {
+      let weightedCagrSum = 0;
+      for (const h of classHoldings) {
+        weightedCagrSum += getHoldingMetrics(h, state.market).marketValueIdr * h.expectedCagr;
+      }
+      assetClassCagr[ac.id] = Number((weightedCagrSum / val).toFixed(1));
+    } else if (classHoldings.length > 0) {
+      const avg =
+        classHoldings.reduce((sum, h) => sum + h.expectedCagr, 0) / classHoldings.length;
+      assetClassCagr[ac.id] = Number(avg.toFixed(1));
+    } else {
+      assetClassCagr[ac.id] = ac.defaultCagr;
+    }
+  }
+
+  // Largest remainder rounding so integer weights sum cleanly to 100%
+  if (totals.totalInvestmentValueIdr > 0) {
+    const floorSum = ASSET_CLASS_LIST.reduce((s, ac) => s + allocationPct[ac.id], 0);
+    let remainder = Math.max(0, 100 - floorSum);
+    const byFraction = [...ASSET_CLASS_LIST].sort(
+      (a, b) =>
+        exactPct[b.id] - Math.floor(exactPct[b.id]) - (exactPct[a.id] - Math.floor(exactPct[a.id]))
+    );
+    for (const ac of byFraction) {
+      if (remainder <= 0) break;
+      if (exactPct[ac.id] > 0) {
+        allocationPct[ac.id] += 1;
+        remainder -= 1;
+      }
+    }
+  }
+
+  return {
+    allocationPct,
+    exactPct,
+    assetClassCagr,
+    tickersByClass,
+    heldClasses,
   };
 }
 
@@ -290,10 +704,17 @@ export function computeWeightedCagrFromConfig(
     return weightedSum / totals.totalInvestmentValueIdr;
   }
 
+  const effectiveAlloc =
+    state.holdings.length > 0 &&
+    totals.totalInvestmentValueIdr > 0 &&
+    isDefaultCustomAllocation(config.customAllocationPct)
+      ? buildHoldingsAllocationSnapshot(state).allocationPct
+      : config.customAllocationPct;
+
   let pctTotal = 0;
   let weighted = 0;
   for (const ac of ASSET_CLASS_LIST) {
-    const w = config.customAllocationPct[ac.id] ?? 0;
+    const w = effectiveAlloc[ac.id] ?? 0;
     pctTotal += w;
     weighted += w * (config.assetClassCagr[ac.id] ?? ac.defaultCagr);
   }

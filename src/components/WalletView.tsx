@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Calculator, Pencil, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Calculator, Pencil, Plus, RefreshCw, Search, Trash2, Wallet } from 'lucide-react';
 import {
   CurrencyCode,
   FinanceAppState,
@@ -9,14 +9,19 @@ import {
 } from '../types/finance';
 import {
   ASSET_CLASS_MAP,
+  calculateExpenseSummary,
+  calculatePortfolioTotals,
   formatCurrency,
   formatIDR,
+  getDefaultExpenseMonth,
   getWalletBalanceIDR,
   toIDR,
 } from '../utils/financeMath';
+import { ActiveTab } from './HeaderBar';
 
 interface WalletViewProps {
   state: FinanceAppState;
+  onNavigate?: (tab: ActiveTab) => void;
   onAddWallet: (wallet: Omit<WalletAccount, 'id'>) => void;
   onUpdateWalletBalance: (walletId: string, balance: number) => void;
   onDeleteWallet: (walletId: string) => void;
@@ -42,6 +47,7 @@ const TX_TYPE_LABEL: Record<TransactionType, string> = {
 
 export const WalletView: React.FC<WalletViewProps> = ({
   state,
+  onNavigate,
   onAddWallet,
   onUpdateWalletBalance,
   onDeleteWallet,
@@ -62,12 +68,51 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [newCurrency, setNewCurrency] = useState<CurrencyCode>('IDR');
   const [newBalance, setNewBalance] = useState('');
 
-  // Financial Budget Calculator state
-  const [calcIncome, setCalcIncome] = useState(25000000);
+  const portfolioTotals = useMemo(() => calculatePortfolioTotals(state), [state]);
+  const activeExpenseMonth = useMemo(() => getDefaultExpenseMonth(state), [state]);
+  const expenseSummary = useMemo(
+    () => calculateExpenseSummary(state, activeExpenseMonth),
+    [state, activeExpenseMonth]
+  );
+
+  // Financial Budget Calculator state (strictly 0 income when no tabungan data exists)
+  const [calcIncome, setCalcIncome] = useState(() =>
+    portfolioTotals.hasSavingsData ? portfolioTotals.monthlyIncomeIdr : 0
+  );
+  const [calcIncomeEdited, setCalcIncomeEdited] = useState(false);
   const [calcNeedsPct, setCalcNeedsPct] = useState(50);
   const [calcWantsPct, setCalcWantsPct] = useState(20);
   const [calcInvestPct, setCalcInvestPct] = useState(30);
   const [calcTargetMonths, setCalcTargetMonths] = useState(6);
+
+  useEffect(() => {
+    if (!portfolioTotals.hasSavingsData) {
+      setCalcIncome(0);
+      setCalcIncomeEdited(false);
+      return;
+    }
+    if (!calcIncomeEdited) {
+      setCalcIncome(portfolioTotals.monthlyIncomeIdr);
+    }
+  }, [portfolioTotals.hasSavingsData, portfolioTotals.monthlyIncomeIdr, calcIncomeEdited]);
+
+  const handleSyncCalcFromExpenses = () => {
+    const baseIncome = portfolioTotals.hasSavingsData
+      ? Math.round(expenseSummary.effectiveMonthlyIncomeIdr || portfolioTotals.monthlyIncomeIdr)
+      : 0;
+    setCalcIncome(baseIncome);
+    setCalcIncomeEdited(true);
+    const actualExp = expenseSummary.effectiveMonthlyExpenseIdr;
+    if (baseIncome > 0 && actualExp > 0) {
+      const expPct = Math.min(80, Math.max(20, Math.round((actualExp / baseIncome) * 100)));
+      const remaining = Math.max(5, 100 - expPct);
+      const wants = Math.min(remaining - 5, Math.round(remaining * 0.35));
+      const invest = Math.max(5, 100 - expPct - wants);
+      setCalcNeedsPct(expPct);
+      setCalcWantsPct(Math.max(0, wants));
+      setCalcInvestPct(invest);
+    }
+  };
 
   const totalCashIdr = useMemo(
     () => state.wallets.reduce((sum, w) => sum + getWalletBalanceIDR(w, state.market), 0),
@@ -248,6 +293,14 @@ export const WalletView: React.FC<WalletViewProps> = ({
           </form>
         )}
 
+        {state.wallets.length === 0 ? (
+          <div className="mt-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Belum ada dompet kas. Klik <strong>Tambah Dompet</strong> di atas untuk membuat rekening
+              baru.
+            </p>
+          </div>
+        ) : (
         <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {state.wallets.map((w) => {
             const isEditing = editingWalletId === w.id;
@@ -315,56 +368,92 @@ export const WalletView: React.FC<WalletViewProps> = ({
                     <span>Ubah Saldo</span>
                   </button>
 
-                  {state.wallets.length > 1 && (
-                    confirmDeleteWalletId === w.id ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteWallet(w.id);
-                            setConfirmDeleteWalletId(null);
-                          }}
-                          className="text-rose-600 font-semibold"
-                        >
-                          Hapus
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteWalletId(null)}
-                          className="text-slate-500"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    ) : (
+                  {confirmDeleteWalletId === w.id ? (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteWalletId(w.id)}
-                        aria-label={`Hapus dompet ${w.name}`}
-                        className="text-slate-400 hover:text-rose-600 transition-colors"
+                        onClick={() => {
+                          onDeleteWallet(w.id);
+                          setConfirmDeleteWalletId(null);
+                        }}
+                        className="text-rose-600 font-semibold"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        Hapus
                       </button>
-                    )
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteWalletId(null)}
+                        className="text-slate-500"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteWalletId(w.id)}
+                      aria-label={`Hapus dompet ${w.name}`}
+                      className="text-slate-400 hover:text-rose-600 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
               </div>
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Financial Health & Budget Allocation Calculator */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-        <div className="flex items-center gap-2.5 pb-4 border-b border-slate-100 dark:border-slate-800">
-          <Calculator className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Kalkulator Alokasi Keuangan &amp; Dana Darurat
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Hitung rasio anggaran bulanan, kapasitas investasi rutin, dan target dana darurat ideal
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <Calculator className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Kalkulator Alokasi Keuangan &amp; Dana Darurat
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pengeluaran aktual tercatat:{' '}
+                <strong className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                  {formatIDR(expenseSummary.effectiveMonthlyExpenseIdr)} / bln
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSyncCalcFromExpenses}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Sinkronkan dari Pengeluaran</span>
+            </button>
+            {onNavigate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('income')}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                >
+                  Buka Pendapatan
+                </button>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('expenses')}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                >
+                  Buka Pengeluaran
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -384,7 +473,10 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 min="0"
                 step="500000"
                 value={calcIncome}
-                onChange={(e) => setCalcIncome(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => {
+                  setCalcIncomeEdited(true);
+                  setCalcIncome(Math.max(0, Number(e.target.value) || 0));
+                }}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>

@@ -8,7 +8,13 @@ import {
   InvestmentHolding,
   TransactionType,
 } from '../types/finance';
-import { ASSET_CLASS_LIST, ASSET_CLASS_MAP, formatCurrency } from '../utils/financeMath';
+import {
+  ASSET_CLASS_LIST,
+  ASSET_CLASS_MAP,
+  EXPENSE_CATEGORY_PRESETS,
+  formatCurrency,
+  INCOME_CATEGORY_PRESETS,
+} from '../utils/financeMath';
 
 export interface TransactionSubmitPayload {
   type: TransactionType;
@@ -93,6 +99,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setSourceUrl(undefined);
     setType(initialType);
     setDate(todayStr);
+    if (initialType === 'expense') {
+      setCategory('Kebutuhan Rumah Tangga');
+    } else if (initialType === 'income') {
+      setCategory('Gaji Bulanan');
+    }
 
     if (presetHoldingId) {
       const h = state.holdings.find((item) => item.id === presetHoldingId);
@@ -495,10 +506,30 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     placeholder={
-                      type === 'income' ? 'Mis. Gaji, Bonus, Dividen' : 'Mis. Belanja, Tagihan'
+                      type === 'income' ? 'Mis. Gaji, Bonus, Dividen' : 'Mis. Kebutuhan Rumah Tangga'
                     }
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
                   />
+                  {(type === 'expense' || type === 'income') && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {(type === 'expense' ? EXPENSE_CATEGORY_PRESETS : INCOME_CATEGORY_PRESETS).map(
+                        (preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setCategory(preset)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                              category === preset
+                                ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

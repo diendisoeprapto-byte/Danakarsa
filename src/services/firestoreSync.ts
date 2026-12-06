@@ -668,6 +668,26 @@ export async function deleteCloudTransaction(uid: string, txId: string): Promise
   }
 }
 
+export async function updateCloudTransactionMeta(
+  uid: string,
+  txId: string,
+  category: string,
+  note: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeId = sanitizeId(txId, 'tx');
+  const path = `users/${safeUid}/transactions/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'users', safeUid, 'transactions', safeId), {
+      category: clampStr(category, 80, 'Pengeluaran'),
+      note: clampStr(note, 300, ''),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateCloudHoldingPrice(
   uid: string,
   holdingId: string,

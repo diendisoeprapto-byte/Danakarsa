@@ -17,14 +17,6 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       institution: 'Bank Central Asia',
     },
     {
-      id: 'w-rdn',
-      name: 'RDN Investasi',
-      type: 'rdn',
-      currency: 'IDR',
-      balance: 15200000,
-      institution: 'BCA Sekuritas',
-    },
-    {
       id: 'w-emergency',
       name: 'Dana Darurat',
       type: 'emergency',
@@ -210,7 +202,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'buy_investment',
       amount: 5075000,
       currency: 'IDR',
-      walletId: 'w-rdn',
+      walletId: 'w-bca',
       category: 'Pembelian Saham ID',
       holdingId: 'h-bbca',
       ticker: 'BBCA',
@@ -293,7 +285,11 @@ export function loadFinanceState(): FinanceAppState {
     const parsed = JSON.parse(raw) as Partial<FinanceAppState>;
     return {
       market: { ...DEFAULT_FINANCE_STATE.market, ...(parsed.market ?? {}) },
-      wallets: Array.isArray(parsed.wallets) ? parsed.wallets : DEFAULT_FINANCE_STATE.wallets,
+      wallets: Array.isArray(parsed.wallets)
+        ? parsed.wallets.filter(
+            (w) => w.id !== 'w-rdn' && !(w.type === 'rdn' && w.name === 'RDN Investasi')
+          )
+        : DEFAULT_FINANCE_STATE.wallets,
       holdings: Array.isArray(parsed.holdings) ? parsed.holdings : DEFAULT_FINANCE_STATE.holdings,
       transactions: Array.isArray(parsed.transactions)
         ? parsed.transactions

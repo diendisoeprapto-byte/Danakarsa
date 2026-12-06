@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onIdTokenChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { Cloud, Database, LogOut, Moon, RefreshCw, Sparkles, Sun, UploadCloud, User as UserIcon } from 'lucide-react';
 import { BackupModal } from './components/BackupModal';
+import { ExpensesView } from './components/ExpensesView';
 import { ActiveTab, HeaderBar } from './components/HeaderBar';
+import { IncomeView } from './components/IncomeView';
 import { InvestmentsView } from './components/InvestmentsView';
 import { LoginScreen } from './components/LoginScreen';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -35,6 +37,7 @@ import {
   subscribeUserFinanceData,
   syncCloudMarketQuotes,
   updateCloudHoldingPrice,
+  updateCloudTransactionMeta,
   updateCloudWalletBalance,
 } from './services/firestoreSync';
 import { fetchBatchGoogleQuotes, logoutSession } from './services/googleFinanceClient';
@@ -199,6 +202,21 @@ export default function App() {
       }
     };
   }, [authReady, cloudUid, firebaseUser]);
+
+  // One-time cleanup of any previously seeded RDN Sekuritas wallet in Firestore
+  const cleanedRdnUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!cloudUid || cloudLoading || state.wallets.length === 0) return;
+    if (cleanedRdnUidRef.current === cloudUid) return;
+    const rdnWallets = state.wallets.filter(
+      (w) => w.id === 'w-rdn' || (w.type === 'rdn' && w.name === 'RDN Investasi')
+    );
+    cleanedRdnUidRef.current = cloudUid;
+    if (rdnWallets.length === 0) return;
+    for (const w of rdnWallets) {
+      void deleteCloudWallet(cloudUid, w.id);
+    }
+  }, [cloudUid, cloudLoading, state.wallets]);
 
   const getFreshToken = useCallback(async (): Promise<string | null> => {
     if (firebaseUser) {
@@ -444,6 +462,19 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       transactions: prev.transactions.filter((t) => t.id !== txId),
+    }));
+  };
+
+  const handleUpdateTransactionMeta = (txId: string, category: string, note: string) => {
+    if (cloudUid) {
+      void updateCloudTransactionMeta(cloudUid, txId, category, note);
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        t.id === txId ? { ...t, category, note } : t
+      ),
     }));
   };
 
@@ -891,11 +922,52 @@ export default function App() {
             {activeTab === 'wallet' && (
               <WalletView
                 state={state}
+                onNavigate={setActiveTab}
                 onAddWallet={handleAddWallet}
                 onUpdateWalletBalance={handleUpdateWalletBalance}
                 onDeleteWallet={handleDeleteWallet}
                 onDeleteTransaction={handleDeleteTransaction}
                 onOpenNewTx={(type) => openTransactionModal(type ?? 'income')}
+              />
+            )}
+
+            {activeTab === 'income' && (
+              <IncomeView
+                state={state}
+                onNavigate={setActiveTab}
+                onOpenNewIncome={() => openTransactionModal('income')}
+                onOpenQuickInvest={() => openTransactionModal('buy_investment')}
+                onDeleteTransaction={handleDeleteTransaction}
+                onUpdateTransactionMeta={handleUpdateTransactionMeta}
+                onApplyContributionToProjection={(monthlyContributionIdr) =>
+                  handleUpdateProjection({
+                    ...stateRef.current.projection,
+                    monthlyContributionIdr,
+                  })
+                }
+              />
+            )}
+
+            {activeTab === 'expenses' && (
+              <ExpensesView
+                state={state}
+                onNavigate={setActiveTab}
+                onOpenNewExpense={() => openTransactionModal('expense')}
+                onOpenQuickInvest={() => openTransactionModal('buy_investment')}
+                onDeleteTransaction={handleDeleteTransaction}
+                onUpdateTransactionMeta={handleUpdateTransactionMeta}
+                onApplyExpenseToProjection={(monthlyExpenseIdr) =>
+                  handleUpdateProjection({
+                    ...stateRef.current.projection,
+                    monthlyExpenseBaseIdr: monthlyExpenseIdr,
+                  })
+                }
+                onApplySurplusToContribution={(monthlyContributionIdr) =>
+                  handleUpdateProjection({
+                    ...stateRef.current.projection,
+                    monthlyContributionIdr,
+                  })
+                }
               />
             )}
 
@@ -919,6 +991,7 @@ export default function App() {
             {activeTab === 'projection' && (
               <ProjectionView
                 state={state}
+                onNavigate={setActiveTab}
                 onUpdateProjection={handleUpdateProjection}
                 onResetProjectionDefaults={handleResetProjectionDefaults}
               />

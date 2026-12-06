@@ -1,15 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Download, RotateCcw } from 'lucide-react';
+import { Download, RefreshCw, RotateCcw } from 'lucide-react';
 import { AssetClass, FinanceAppState, ProjectionConfig } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
+  buildHoldingsAllocationSnapshot,
+  calculateExpenseSummary,
   calculateMultiDecadeProjection,
+  calculatePortfolioTotals,
   formatCompactIDR,
   formatIDR,
+  formatMonthLabel,
+  getDefaultExpenseMonth,
+  isDefaultCustomAllocation,
 } from '../utils/financeMath';
+import { ActiveTab } from './HeaderBar';
 
 interface ProjectionViewProps {
   state: FinanceAppState;
+  onNavigate?: (tab: ActiveTab) => void;
   onUpdateProjection: (next: ProjectionConfig) => void;
   onResetProjectionDefaults: () => void;
 }
@@ -18,14 +26,47 @@ const HORIZON_PRESETS = [10, 20, 30, 40, 50];
 
 export const ProjectionView: React.FC<ProjectionViewProps> = ({
   state,
+  onNavigate,
   onUpdateProjection,
   onResetProjectionDefaults,
 }) => {
   const cfg = state.projection;
   const summary = useMemo(() => calculateMultiDecadeProjection(state, cfg), [state, cfg]);
+  const activeExpenseMonth = useMemo(() => getDefaultExpenseMonth(state), [state]);
+  const expenseSummary = useMemo(
+    () => calculateExpenseSummary(state, activeExpenseMonth),
+    [state, activeExpenseMonth]
+  );
+  const actualMonthlyExpense = Math.round(expenseSummary.effectiveMonthlyExpenseIdr);
+  const actualMonthlySurplus = Math.max(0, Math.round(expenseSummary.netCashflowIdr));
 
   const [hoveredYear, setHoveredYear] = useState<number | null>(null);
   const [tableCadence, setTableCadence] = useState<'yearly' | '5year'>('5year');
+  const [showAllClasses, setShowAllClasses] = useState(false);
+
+  const portfolioTotals = useMemo(() => calculatePortfolioTotals(state), [state]);
+  const holdingsSnapshot = useMemo(() => buildHoldingsAllocationSnapshot(state), [state]);
+
+  const effectiveCustomAlloc = useMemo(() => {
+    if (
+      state.holdings.length > 0 &&
+      portfolioTotals.totalInvestmentValueIdr > 0 &&
+      isDefaultCustomAllocation(cfg.customAllocationPct)
+    ) {
+      return holdingsSnapshot.allocationPct;
+    }
+    return cfg.customAllocationPct;
+  }, [
+    state.holdings.length,
+    portfolioTotals.totalInvestmentValueIdr,
+    cfg.customAllocationPct,
+    holdingsSnapshot.allocationPct,
+  ]);
+
+  const visibleAssetClasses = useMemo(() => {
+    if (showAllClasses) return ASSET_CLASS_LIST;
+    return ASSET_CLASS_LIST.filter((ac) => portfolioTotals.byAssetClass[ac.id].count > 0);
+  }, [showAllClasses, portfolioTotals.byAssetClass]);
 
   const activePoint =
     summary.points.find((p) => p.year === (hoveredYear ?? cfg.years)) ??
@@ -49,14 +90,25 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
     onUpdateProjection({
       ...cfg,
       customAllocationPct: {
-        ...cfg.customAllocationPct,
+        ...effectiveCustomAlloc,
         [assetClass]: Math.max(0, Math.min(100, val)),
       },
     });
   };
 
+  const handleSyncFromInvestments = () => {
+    onUpdateProjection({
+      ...cfg,
+      assetClassCagr: {
+        ...cfg.assetClassCagr,
+        ...holdingsSnapshot.assetClassCagr,
+      },
+      customAllocationPct: holdingsSnapshot.allocationPct,
+    });
+  };
+
   const totalCustomAlloc = ASSET_CLASS_LIST.reduce(
-    (s, ac) => s + (cfg.customAllocationPct[ac.id] ?? 0),
+    (s, ac) => s + (effectiveCustomAlloc[ac.id] ?? 0),
     0
   );
 
@@ -493,6 +545,31 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
                 }
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  Surplus kas ({formatMonthLabel(activeExpenseMonth)}):{' '}
+                  <span className="font-mono tabular-nums">{formatIDR(actualMonthlySurplus)}</span>
+                </span>
+                {actualMonthlySurplus > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('monthlyContributionIdr', actualMonthlySurplus)}
+                    className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Pakai Surplus</span>
+                  </button>
+                )}
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('income')}
+                    className="font-medium text-slate-600 dark:text-slate-300 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Buka Pendapatan
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -579,14 +656,36 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
                 }
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                Target FIRE hari ini: <span className="font-mono">{formatIDR(summary.fireTargetToday)}</span>
-              </p>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  Target FIRE hari ini:{' '}
+                  <span className="font-mono tabular-nums">{formatIDR(summary.fireTargetToday)}</span>
+                </span>
+                {actualMonthlyExpense > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('monthlyExpenseBaseIdr', actualMonthlyExpense)}
+                    className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Pakai Pengeluaran Aktual ({formatIDR(actualMonthlyExpense)})</span>
+                  </button>
+                )}
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('expenses')}
+                    className="font-medium text-slate-600 dark:text-slate-300 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Buka Rincian
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Right: Return Assumptions per 9 Investment Classes */}
+        {/* Right: Return Assumptions synced with Menu Investasi */}
         <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div>
@@ -594,97 +693,167 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
                 Asumsi Return Tahunan (CAGR) per Instrumen
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Sesuaikan ekspektasi imbal hasil tiap kelas aset &amp; pilih basis bobot alokasi
+                {holdingsSnapshot.heldClasses.length > 0
+                  ? `${holdingsSnapshot.heldClasses.length} kelas aset aktif sesuai data di Menu Investasi`
+                  : 'Menampilkan data portofolio dari Menu Investasi'}
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-              <button
-                type="button"
-                onClick={() => updateField('simulationMode', 'portfolio')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  cfg.simulationMode === 'portfolio'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Bobot Portofolio Saya
-              </button>
-              <button
-                type="button"
-                onClick={() => updateField('simulationMode', 'custom_allocation')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  cfg.simulationMode === 'custom_allocation'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Alokasi Target ({totalCustomAlloc}%)
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {holdingsSnapshot.heldClasses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSyncFromInvestments}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Samakan dengan Investasi</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => updateField('simulationMode', 'portfolio')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    cfg.simulationMode === 'portfolio'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Bobot Portofolio Saya
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateField('simulationMode', 'custom_allocation')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    cfg.simulationMode === 'custom_allocation'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Alokasi Target ({totalCustomAlloc}%)
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-            {ASSET_CLASS_LIST.map((ac) => {
-              const cagrVal = cfg.assetClassCagr[ac.id] ?? ac.defaultCagr;
-              const allocVal = cfg.customAllocationPct[ac.id] ?? 0;
-              return (
-                <div
-                  key={ac.id}
-                  className="py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+          {visibleAssetClasses.length === 0 ? (
+            <div className="py-10 text-center space-y-3">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Belum ada aset investasi di Menu Investasi. Tambahkan instrumen terlebih dahulu atau
+                tampilkan semua kelas aset untuk simulasi target.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('investments')}
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Buka Menu Investasi
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAllClasses(true)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <div className="sm:col-span-5 flex items-center gap-2.5 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className="w-2.5 h-2.5 rounded-xs shrink-0"
-                      style={{ backgroundColor: ac.color }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                        {ac.label}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {ac.group}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-4 flex items-center gap-2">
-                    <input
-                      type="range"
-                      min="1"
-                      max="25"
-                      step="0.5"
-                      value={cagrVal}
-                      onChange={(e) => updateAssetCagr(ac.id, Number(e.target.value))}
-                      className="flex-1"
-                    />
-                    <span className="w-14 text-right text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                      {cagrVal.toFixed(1)}%
-                    </span>
-                  </div>
-
-                  <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
-                    {cfg.simulationMode === 'custom_allocation' ? (
-                      <>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={allocVal}
-                          onChange={(e) => updateCustomAlloc(ac.id, Number(e.target.value) || 0)}
-                          className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-slate-100"
+                  Tampilkan Semua Kelas Aset
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+                {visibleAssetClasses.map((ac) => {
+                  const cagrVal = cfg.assetClassCagr[ac.id] ?? holdingsSnapshot.assetClassCagr[ac.id] ?? ac.defaultCagr;
+                  const allocVal = effectiveCustomAlloc[ac.id] ?? 0;
+                  const bucket = portfolioTotals.byAssetClass[ac.id];
+                  const tickers = holdingsSnapshot.tickersByClass[ac.id] ?? [];
+                  const actualPct = holdingsSnapshot.exactPct[ac.id] ?? 0;
+                  return (
+                    <div
+                      key={ac.id}
+                      className="py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                    >
+                      <div className="sm:col-span-5 flex items-center gap-2.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="w-2.5 h-2.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: ac.color }}
                         />
-                        <span className="text-xs text-slate-500">%</span>
-                      </>
-                    ) : (
-                      <span className="text-xs text-slate-400">Sesuai aset</span>
-                    )}
-                  </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {ac.label}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono tabular-nums">
+                            {bucket.count > 0
+                              ? `${tickers.join(', ')} · ${formatCompactIDR(bucket.valueIdr)}`
+                              : `${ac.group} · Belum dimiliki`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-4 flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="1"
+                          max="25"
+                          step="0.5"
+                          value={cagrVal}
+                          onChange={(e) => updateAssetCagr(ac.id, Number(e.target.value))}
+                          className="flex-1"
+                        />
+                        <span className="w-14 text-right text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                          {cagrVal.toFixed(1)}%
+                        </span>
+                      </div>
+
+                      <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                        {cfg.simulationMode === 'custom_allocation' ? (
+                          <>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              value={allocVal}
+                              onChange={(e) => updateCustomAlloc(ac.id, Number(e.target.value) || 0)}
+                              className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-slate-100"
+                            />
+                            <span className="text-xs text-slate-500">%</span>
+                          </>
+                        ) : (
+                          <span className="text-xs font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                            {actualPct.toFixed(1)}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {ASSET_CLASS_LIST.length > holdingsSnapshot.heldClasses.length && (
+                <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    {showAllClasses
+                      ? 'Menampilkan semua 9 kelas instrumen'
+                      : `Menampilkan ${visibleAssetClasses.length} kelas aset yang dimiliki di Menu Investasi`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllClasses((v) => !v)}
+                    className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                  >
+                    {showAllClasses
+                      ? `Hanya Aset Dimiliki (${holdingsSnapshot.heldClasses.length})`
+                      : `Tampilkan Semua (${ASSET_CLASS_LIST.length})`}
+                  </button>
                 </div>
-              );
-            })}
-          </div>
+              )}
+            </>
+          )}
         </div>
       </section>
 
