@@ -1,0 +1,6 @@
+{
+  "name": "DanaKarsa",
+  "description": "Aplikasi dompet keuangan, portofolio investasi multi-instrumen, dan simulator proyeksi kekayaan puluhan tahun dengan mode offline PWA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

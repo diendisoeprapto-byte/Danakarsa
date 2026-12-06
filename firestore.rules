@@ -1,0 +1,337 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidParentUser(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidCurrency(val) {
+      return val in ['IDR', 'USD'];
+    }
+
+    function isValidAssetClass(val) {
+      return val in ['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'];
+    }
+
+    function isValidAssetClassNumberMap(m, minVal, maxVal) {
+      return m is map
+        && m.keys().hasAll(['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'])
+        && m.keys().hasOnly(['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'])
+        && m.saham_idx is number && m.saham_idx >= minVal && m.saham_idx <= maxVal
+        && m.saham_us is number && m.saham_us >= minVal && m.saham_us <= maxVal
+        && m.saham is number && m.saham >= minVal && m.saham <= maxVal
+        && m.etf is number && m.etf >= minVal && m.etf <= maxVal
+        && m.rdpu is number && m.rdpu >= minVal && m.rdpu <= maxVal
+        && m.rdpo is number && m.rdpo >= minVal && m.rdpo <= maxVal
+        && m.rdpt is number && m.rdpt >= minVal && m.rdpt <= maxVal
+        && m.emas is number && m.emas >= minVal && m.emas <= maxVal
+        && m.e_emas is number && m.e_emas >= minVal && m.e_emas <= maxVal;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('email' in request.auth.token) || data.email == request.auth.token.email)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketMap(market) {
+      return market is map
+        && market.keys().hasAll(['usdIdrRate', 'goldPricePerGramIdr'])
+        && market.keys().hasOnly(['usdIdrRate', 'goldPricePerGramIdr', 'lastSyncedAt', 'autoSyncEnabled'])
+        && market.usdIdrRate is number && market.usdIdrRate > 0 && market.usdIdrRate <= 1000000
+        && market.goldPricePerGramIdr is number && market.goldPricePerGramIdr > 0 && market.goldPricePerGramIdr <= 100000000
+        && (!('lastSyncedAt' in market) || (market.lastSyncedAt is string && market.lastSyncedAt.size() <= 40))
+        && (!('autoSyncEnabled' in market) || market.autoSyncEnabled is bool);
+    }
+
+    function isValidProjectionMap(p) {
+      return p is map
+        && p.keys().hasAll([
+          'years',
+          'monthlyContributionIdr',
+          'annualStepUpPct',
+          'inflationPct',
+          'feeAndTaxDragPct',
+          'useCurrentPortfolio',
+          'customInitialCapitalIdr',
+          'monthlyExpenseBaseIdr',
+          'safeWithdrawalRatePct',
+          'simulationMode',
+          'assetClassCagr',
+          'customAllocationPct'
+        ])
+        && p.keys().hasOnly([
+          'years',
+          'monthlyContributionIdr',
+          'annualStepUpPct',
+          'inflationPct',
+          'feeAndTaxDragPct',
+          'useCurrentPortfolio',
+          'customInitialCapitalIdr',
+          'monthlyExpenseBaseIdr',
+          'safeWithdrawalRatePct',
+          'simulationMode',
+          'assetClassCagr',
+          'customAllocationPct'
+        ])
+        && p.years is number && p.years >= 1 && p.years <= 80
+        && p.monthlyContributionIdr is number && p.monthlyContributionIdr >= 0 && p.monthlyContributionIdr <= 100000000000
+        && p.annualStepUpPct is number && p.annualStepUpPct >= -50 && p.annualStepUpPct <= 100
+        && p.inflationPct is number && p.inflationPct >= 0 && p.inflationPct <= 50
+        && p.feeAndTaxDragPct is number && p.feeAndTaxDragPct >= 0 && p.feeAndTaxDragPct <= 20
+        && p.useCurrentPortfolio is bool
+        && p.customInitialCapitalIdr is number && p.customInitialCapitalIdr >= 0 && p.customInitialCapitalIdr <= 100000000000000
+        && p.monthlyExpenseBaseIdr is number && p.monthlyExpenseBaseIdr >= 0 && p.monthlyExpenseBaseIdr <= 100000000000
+        && p.safeWithdrawalRatePct is number && p.safeWithdrawalRatePct > 0 && p.safeWithdrawalRatePct <= 25
+        && p.simulationMode in ['portfolio', 'custom_allocation']
+        && isValidAssetClassNumberMap(p.assetClassCagr, -100, 200)
+        && isValidAssetClassNumberMap(p.customAllocationPct, 0, 100);
+    }
+
+    function isValidFinanceConfig(data) {
+      return data.keys().hasAll(['ownerId', 'seeded', 'market', 'projection', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'seeded', 'market', 'projection', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.seeded is bool
+        && isValidMarketMap(data.market)
+        && isValidProjectionMap(data.projection)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'type', 'currency', 'balance', 'institution', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'type', 'currency', 'balance', 'institution', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.type in ['bank', 'rdn', 'ewallet', 'emergency', 'usd_cash']
+        && isValidCurrency(data.currency)
+        && data.balance is number && data.balance >= 0 && data.balance <= 100000000000000
+        && data.institution is string && data.institution.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHolding(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
+          'avgBuyPrice', 'currentPrice', 'expectedCagr', 'dividendYield', 'priceUpdatedDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
+          'avgBuyPrice', 'currentPrice', 'expectedCagr', 'dividendYield', 'priceUpdatedDate',
+          'googleSymbol', 'dayChange', 'dayChangePct', 'priceSource', 'sourceUrl', 'lastSyncedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidAssetClass(data.assetClass)
+        && isValidCurrency(data.currency)
+        && data.units is number && data.units >= 0 && data.units <= 100000000000
+        && data.unitLabel in ['lembar', 'lot', 'unit', 'gram', 'share']
+        && data.avgBuyPrice is number && data.avgBuyPrice >= 0 && data.avgBuyPrice <= 10000000000
+        && data.currentPrice is number && data.currentPrice >= 0 && data.currentPrice <= 10000000000
+        && data.expectedCagr is number && data.expectedCagr >= -100 && data.expectedCagr <= 200
+        && data.dividendYield is number && data.dividendYield >= 0 && data.dividendYield <= 100
+        && data.priceUpdatedDate is string && data.priceUpdatedDate.size() >= 8 && data.priceUpdatedDate.size() <= 20
+        && (!('googleSymbol' in data) || (data.googleSymbol is string && data.googleSymbol.size() <= 40))
+        && (!('dayChange' in data) || data.dayChange is number)
+        && (!('dayChangePct' in data) || data.dayChangePct is number)
+        && (!('priceSource' in data) || (data.priceSource is string && data.priceSource.size() <= 60))
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 300))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'type', 'amount', 'currency', 'walletId', 'category', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'type', 'amount', 'currency', 'walletId', 'targetWalletId',
+          'category', 'holdingId', 'ticker', 'assetClass', 'units', 'unitPrice', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.type in ['income', 'expense', 'buy_investment', 'sell_investment', 'transfer']
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000000000
+        && isValidCurrency(data.currency)
+        && isValidId(data.walletId)
+        && (!('targetWalletId' in data) || isValidId(data.targetWalletId))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && (!('holdingId' in data) || isValidId(data.holdingId))
+        && (!('ticker' in data) || (data.ticker is string && data.ticker.size() <= 24))
+        && (!('assetClass' in data) || isValidAssetClass(data.assetClass))
+        && (!('units' in data) || (data.units is number && data.units >= 0))
+        && (!('unitPrice' in data) || (data.unitPrice is number && data.unitPrice >= 0))
+        && data.note is string && data.note.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      // PII Isolation: strictly owner get only; directory listing forbidden
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+
+      match /config/{configId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(configId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(configId)
+          && configId == 'main'
+          && isValidFinanceConfig(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(configId)
+          && configId == 'main'
+          && isValidFinanceConfig(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['market', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['projection', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['market', 'projection', 'seeded', 'updatedAt'])
+          );
+        allow delete: if false;
+      }
+
+      match /wallets/{walletId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(walletId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(walletId)
+          && isValidWallet(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(walletId)
+          && isValidWallet(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'currency', 'balance', 'institution', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(walletId);
+      }
+
+      match /holdings/{holdingId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(holdingId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(holdingId)
+          && isValidHolding(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentUser(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(holdingId)
+          && isValidHolding(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentPrice', 'priceUpdatedDate', 'googleSymbol', 'dayChange',
+              'dayChangePct', 'priceSource', 'sourceUrl', 'lastSyncedAt', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'units', 'avgBuyPrice', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'expectedCagr', 'dividendYield', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(holdingId);
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(transactionId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentUser(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/wallets/$(incoming().walletId))
+          && (!('targetWalletId' in incoming()) || existsAfter(/databases/$(database)/documents/users/$(userId)/wallets/$(incoming().targetWalletId)));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(transactionId)
+          && isValidTransaction(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'note', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(transactionId);
+      }
+    }
+  }
+}

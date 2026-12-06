@@ -1,0 +1,383 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated user profile for real-time multi-device DanaKarsa access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address (PII, owner-only).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in workspace header.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserFinanceConfig": {
+      "title": "User Finance Config",
+      "description": "Synced market assumptions (USD/IDR, gold price) and multi-decade wealth projection configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether starter portfolio or initial state has been initialized."
+        },
+        "market": {
+          "type": "object",
+          "description": "Real-time exchange rate and gold price assumptions."
+        },
+        "projection": {
+          "type": "object",
+          "description": "5 to 50 year compounding, inflation, SWR, and asset class CAGR settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["ownerId", "seeded", "market", "projection", "createdAt", "updatedAt"]
+    },
+    "WalletAccount": {
+      "title": "Wallet Account",
+      "description": "Cash, RDN, e-wallet, emergency fund, or USD broker cash account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the wallet account.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": ["bank", "rdn", "ewallet", "emergency", "usd_cash"],
+          "description": "Category of the cash wallet."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["IDR", "USD"],
+          "description": "Account currency."
+        },
+        "balance": {
+          "type": "number",
+          "description": "Current wallet balance (non-negative)."
+        },
+        "institution": {
+          "type": "string",
+          "description": "Bank, brokerage, or e-wallet provider name.",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["ownerId", "name", "type", "currency", "balance", "institution", "createdAt", "updatedAt"]
+    },
+    "InvestmentHolding": {
+      "title": "Investment Holding",
+      "description": "Individual investment position acrossIDX/US stocks, ETFs, mutual funds (RDPU/RDPO/RDPT), and gold/e-gold.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticker": {
+          "type": "string",
+          "description": "Instrument ticker symbol.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "name": {
+          "type": "string",
+          "description": "Instrument full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["saham_idx", "saham_us", "saham", "etf", "rdpu", "rdpo", "rdpt", "emas", "e_emas"],
+          "description": "Investment asset class."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["IDR", "USD"],
+          "description": "Pricing currency."
+        },
+        "units": {
+          "type": "number",
+          "description": "Held quantity in unitLabel."
+        },
+        "unitLabel": {
+          "type": "string",
+          "enum": ["lembar", "lot", "unit", "gram", "share"],
+          "description": "Measurement unit label."
+        },
+        "avgBuyPrice": {
+          "type": "number",
+          "description": "Average purchase price per unit."
+        },
+        "currentPrice": {
+          "type": "number",
+          "description": "Latest market or manual price per unit."
+        },
+        "expectedCagr": {
+          "type": "number",
+          "description": "Projected annual return percentage."
+        },
+        "dividendYield": {
+          "type": "number",
+          "description": "Annual dividend or yield percentage."
+        },
+        "priceUpdatedDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD price update date string.",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "googleSymbol": {
+          "type": "string",
+          "description": "Resolved Google Finance quote symbol.",
+          "maxLength": 40
+        },
+        "dayChange": {
+          "type": "number",
+          "description": "Intraday absolute price change."
+        },
+        "dayChangePct": {
+          "type": "number",
+          "description": "Intraday percentage change."
+        },
+        "priceSource": {
+          "type": "string",
+          "description": "Price feed source label.",
+          "maxLength": 60
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Reference Google Finance or grounding URL.",
+          "maxLength": 300
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last market sync.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "ticker",
+        "name",
+        "assetClass",
+        "currency",
+        "units",
+        "unitLabel",
+        "avgBuyPrice",
+        "currentPrice",
+        "expectedCagr",
+        "dividendYield",
+        "priceUpdatedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionRecord": {
+      "title": "Transaction Record",
+      "description": "Financial cashflow or investment buy/sell transaction ledger entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date YYYY-MM-DD.",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "type": {
+          "type": "string",
+          "enum": ["income", "expense", "buy_investment", "sell_investment", "transfer"],
+          "description": "Transaction classification."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Positive transaction total amount."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["IDR", "USD"],
+          "description": "Transaction currency."
+        },
+        "walletId": {
+          "type": "string",
+          "description": "Primary wallet document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetWalletId": {
+          "type": "string",
+          "description": "Destination wallet document ID for transfers.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Transaction category label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "holdingId": {
+          "type": "string",
+          "description": "Related holding document ID for buy/sell entries.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticker": {
+          "type": "string",
+          "description": "Related instrument ticker.",
+          "maxLength": 24
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["saham_idx", "saham_us", "saham", "etf", "rdpu", "rdpo", "rdpt", "emas", "e_emas"],
+          "description": "Related asset class."
+        },
+        "units": {
+          "type": "number",
+          "description": "Bought or sold quantity."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Execution unit price."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user memo.",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "type",
+        "amount",
+        "currency",
+        "walletId",
+        "category",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user identity profile document (no list allowed)."
+    },
+    "/users/{userId}/config/{configId}": {
+      "schema": { "$ref": "#/entities/UserFinanceConfig" },
+      "description": "Real-time market assumptions and projection settings (doc 'main')."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/WalletAccount" },
+      "description": "User cash and broker wallet accounts."
+    },
+    "/users/{userId}/holdings/{holdingId}": {
+      "schema": { "$ref": "#/entities/InvestmentHolding" },
+      "description": "User investment holdings across 9 asset classes."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "User cashflow and investment ledger records."
+    }
+  }
+}
