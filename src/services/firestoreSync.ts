@@ -31,13 +31,13 @@ import type { TransactionSubmitPayload } from '../components/TransactionModal';
 const ASSET_CLASSES: AssetClass[] = [
   'saham_idx',
   'saham_us',
-  'saham',
   'etf',
   'rdpu',
   'rdpo',
   'rdpt',
   'emas',
   'e_emas',
+  'valas',
 ];
 
 function sanitizeId(raw: string, prefix = 'doc'): string {
@@ -180,7 +180,7 @@ function buildHoldingWritePayload(
     ownerId: uid,
     ticker: clampStr(h.ticker, 24, 'ASET').toUpperCase(),
     name: clampStr(h.name, 120, h.ticker || 'Aset Investasi'),
-    assetClass: ASSET_CLASSES.includes(h.assetClass) ? h.assetClass : 'saham',
+    assetClass: ASSET_CLASSES.includes(h.assetClass) ? h.assetClass : 'saham_idx',
     currency: h.currency === 'USD' ? 'USD' : 'IDR',
     units: clampNum(h.units, 0, 100_000_000_000, 0),
     unitLabel: h.unitLabel,

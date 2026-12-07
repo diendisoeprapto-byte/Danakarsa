@@ -1,13 +1,13 @@
 export type AssetClass =
   | 'saham_idx'
   | 'saham_us'
-  | 'saham'
   | 'etf'
   | 'rdpu'
   | 'rdpo'
   | 'rdpt'
   | 'emas'
-  | 'e_emas';
+  | 'e_emas'
+  | 'valas';
 
 export type CurrencyCode = 'IDR' | 'USD' | 'SGD' | 'SAR';
 
@@ -41,6 +41,8 @@ export interface InvestmentHolding {
   priceSource?: string;
   sourceUrl?: string;
   lastSyncedAt?: string;
+  maturityDate?: string;
+  couponRate?: number;
 }
 
 export type TransactionType =
@@ -155,7 +157,7 @@ export interface AssetClassMeta {
   id: AssetClass;
   label: string;
   shortLabel: string;
-  group: 'Saham & ETF' | 'Reksa Dana' | 'Emas';
+  group: 'Saham & ETF' | 'Reksa Dana' | 'Emas' | 'Valas';
   defaultCagr: number;
   defaultUnitLabel: InvestmentHolding['unitLabel'];
   defaultCurrency: CurrencyCode;
