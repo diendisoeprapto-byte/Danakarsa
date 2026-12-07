@@ -160,7 +160,7 @@
         },
         "assetClass": {
           "type": "string",
-          "enum": ["saham_idx", "saham_us", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
+          "enum": ["saham_idx", "saham_us", "saham", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
           "description": "Investment asset class."
         },
         "currency": {
@@ -340,7 +340,7 @@
         },
         "assetClass": {
           "type": "string",
-          "enum": ["saham_idx", "saham_us", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
+          "enum": ["saham_idx", "saham_us", "saham", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
           "description": "Related asset class."
         },
         "units": {

@@ -9,6 +9,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -122,7 +123,7 @@ function sanitizeMarket(market: MarketAssumptions): Record<string, unknown> {
       100_000_000,
       DEFAULT_FINANCE_STATE.market.goldPricePerGramIdr
     ),
-    autoSyncEnabled: market.autoSyncEnabled ?? true,
+    autoSyncEnabled: Boolean(market.autoSyncEnabled ?? true),
   };
   if (typeof market.lastSyncedAt === 'string' && market.lastSyncedAt.trim()) {
     clean.lastSyncedAt = clampStr(market.lastSyncedAt, 40);
@@ -334,40 +335,33 @@ export async function ensureUserDocument(user: User): Promise<void> {
   const userRef = doc(db, 'users', uid);
   const configRef = doc(db, 'users', uid, 'config', 'main');
 
+  let userSnap;
+  let configSnap;
   try {
-    const [userSnap, configSnap] = await Promise.all([getDoc(userRef), getDoc(configRef)]);
-    const email = clampStr(user.email, 254, `${uid}@example.com`);
-    const displayName = clampStr(user.displayName || user.email?.split('@')[0], 100, 'Pengguna');
-    const photoUrl = user.photoURL ? clampStr(user.photoURL, 500) : undefined;
+    [userSnap, configSnap] = await Promise.all([getDoc(userRef), getDoc(configRef)]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+  }
 
-    if (!userSnap.exists() || !configSnap.exists()) {
-      const batch = writeBatch(db);
-      if (!userSnap.exists()) {
-        const userPayload: Record<string, unknown> = {
-          uid,
-          email,
-          displayName,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (photoUrl) userPayload.photoUrl = photoUrl;
-        batch.set(userRef, userPayload);
-      }
-      if (!configSnap.exists()) {
-        batch.set(configRef, {
-          ownerId: uid,
-          seeded: false,
-          market: sanitizeMarket(DEFAULT_FINANCE_STATE.market),
-          projection: sanitizeProjection(DEFAULT_FINANCE_STATE.projection),
-          taxSettings: sanitizeTaxSettings(DEFAULT_FINANCE_STATE.taxSettings),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-      return;
+  const email = clampStr(user.email, 254, `${uid}@example.com`);
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0], 100, 'Pengguna');
+  const photoUrl = user.photoURL ? clampStr(user.photoURL, 500) : undefined;
+
+  if (!userSnap.exists()) {
+    try {
+      const userPayload: Record<string, unknown> = {
+        uid,
+        email,
+        displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (photoUrl) userPayload.photoUrl = photoUrl;
+      await setDoc(userRef, userPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
     }
-
+  } else {
     const existingUser = userSnap.data();
     const needsProfileUpdate =
       existingUser.email !== email ||
@@ -375,16 +369,34 @@ export async function ensureUserDocument(user: User): Promise<void> {
       (photoUrl ?? null) !== (existingUser.photoUrl ?? null);
 
     if (needsProfileUpdate) {
-      const updates: Record<string, unknown> = {
-        email,
-        displayName,
-        updatedAt: serverTimestamp(),
-      };
-      if (photoUrl) updates.photoUrl = photoUrl;
-      await updateDoc(userRef, updates);
+      try {
+        const updates: Record<string, unknown> = {
+          email,
+          displayName,
+          updatedAt: serverTimestamp(),
+        };
+        if (photoUrl) updates.photoUrl = photoUrl;
+        await updateDoc(userRef, updates);
+      } catch (profileErr) {
+        console.warn('Profil Firestore tidak diperbarui:', profileErr);
+      }
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+  }
+
+  if (!configSnap.exists()) {
+    try {
+      await setDoc(configRef, {
+        ownerId: uid,
+        seeded: false,
+        market: sanitizeMarket(DEFAULT_FINANCE_STATE.market),
+        projection: sanitizeProjection(DEFAULT_FINANCE_STATE.projection),
+        taxSettings: sanitizeTaxSettings(DEFAULT_FINANCE_STATE.taxSettings),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}/config/main`);
+    }
   }
 }
 
@@ -836,10 +848,14 @@ export async function saveCloudMarketSettings(
   const today = new Date().toISOString().slice(0, 10);
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', safeUid, 'config', 'main'), {
-      market: sanitizeMarket(market),
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'users', safeUid, 'config', 'main'),
+      {
+        market: sanitizeMarket(market),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
     if (goldHoldingsToSync && goldHoldingsToSync.length > 0) {
       for (const h of goldHoldingsToSync) {
         if (h.assetClass === 'emas') {
@@ -877,10 +893,14 @@ export async function saveCloudProjection(uid: string, projection: ProjectionCon
   const safeUid = sanitizeId(uid, 'user');
   const path = `users/${safeUid}/config/main`;
   try {
-    await updateDoc(doc(db, 'users', safeUid, 'config', 'main'), {
-      projection: sanitizeProjection(projection),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'users', safeUid, 'config', 'main'),
+      {
+        projection: sanitizeProjection(projection),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -890,10 +910,14 @@ export async function saveCloudTaxSettings(uid: string, taxSettings: TaxSettings
   const safeUid = sanitizeId(uid, 'user');
   const path = `users/${safeUid}/config/main`;
   try {
-    await updateDoc(doc(db, 'users', safeUid, 'config', 'main'), {
-      taxSettings: sanitizeTaxSettings(taxSettings),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'users', safeUid, 'config', 'main'),
+      {
+        taxSettings: sanitizeTaxSettings(taxSettings),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -917,38 +941,44 @@ export async function syncCloudMarketQuotes(
   }>
 ): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
-  const path = `users/${safeUid}/holdings`;
+  let activePath = `users/${safeUid}/config/main`;
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', safeUid, 'config', 'main'), {
-      market: sanitizeMarket(nextMarket),
-      updatedAt: serverTimestamp(),
-    });
-
-    for (const h of updatedHoldings) {
-      const updates: Record<string, unknown> = {
-        currentPrice: clampNum(h.currentPrice, 0, 10_000_000_000, 0),
-        priceUpdatedDate: clampStr(h.priceUpdatedDate, 20),
-        googleSymbol: clampStr(h.googleSymbol, 40),
-        dayChange: Number.isFinite(h.dayChange) ? h.dayChange : 0,
-        dayChangePct: Number.isFinite(h.dayChangePct) ? h.dayChangePct : 0,
-        priceSource: clampStr(h.priceSource, 60),
-        sourceUrl: clampStr(h.sourceUrl, 300),
-        lastSyncedAt: clampStr(h.lastSyncedAt, 40),
+    await setDoc(
+      doc(db, 'users', safeUid, 'config', 'main'),
+      {
+        market: sanitizeMarket(nextMarket),
         updatedAt: serverTimestamp(),
-      };
-      if (typeof h.dividendYield === 'number' && Number.isFinite(h.dividendYield)) {
-        updates.dividendYield = clampNum(h.dividendYield, 0, 100, 0);
-      }
-      if (typeof h.historicalCagr === 'number' && Number.isFinite(h.historicalCagr)) {
-        updates.historicalCagr = clampNum(h.historicalCagr, -100, 200, 0);
-      }
-      batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), updates);
-    }
+      },
+      { merge: true }
+    );
 
-    await batch.commit();
+    if (updatedHoldings.length > 0) {
+      activePath = `users/${safeUid}/holdings`;
+      const batch = writeBatch(db);
+      for (const h of updatedHoldings) {
+        const updates: Record<string, unknown> = {
+          currentPrice: clampNum(h.currentPrice, 0, 10_000_000_000, 0),
+          priceUpdatedDate: clampStr(h.priceUpdatedDate, 20, new Date().toISOString().slice(0, 10)),
+          googleSymbol: clampStr(h.googleSymbol, 40),
+          dayChange: Number.isFinite(h.dayChange) ? h.dayChange : 0,
+          dayChangePct: Number.isFinite(h.dayChangePct) ? h.dayChangePct : 0,
+          priceSource: clampStr(h.priceSource, 60),
+          sourceUrl: clampStr(h.sourceUrl, 300),
+          lastSyncedAt: clampStr(h.lastSyncedAt, 40),
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof h.dividendYield === 'number' && Number.isFinite(h.dividendYield)) {
+          updates.dividendYield = clampNum(h.dividendYield, 0, 100, 0);
+        }
+        if (typeof h.historicalCagr === 'number' && Number.isFinite(h.historicalCagr)) {
+          updates.historicalCagr = clampNum(h.historicalCagr, -100, 200, 0);
+        }
+        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), updates);
+      }
+      await batch.commit();
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, activePath);
   }
 }
 
