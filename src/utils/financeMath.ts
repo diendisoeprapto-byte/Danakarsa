@@ -215,7 +215,13 @@ export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssu
   const multiplier = holding.unitLabel === 'lot' ? 100 : 1;
   const effectiveUnits = holding.units * multiplier;
   const costBasisNative = effectiveUnits * holding.avgBuyPrice;
-  const marketValueNative = effectiveUnits * holding.currentPrice;
+  const activeCurrentPrice =
+    holding.assetClass === 'emas'
+      ? (market.goldAntamBuybackPriceIdr ?? holding.currentPrice)
+      : holding.assetClass === 'e_emas'
+        ? (market.eGoldBsiBuybackPriceIdr ?? holding.currentPrice)
+        : holding.currentPrice;
+  const marketValueNative = effectiveUnits * activeCurrentPrice;
   const costBasisIdr = toIDR(
     costBasisNative,
     holding.currency,

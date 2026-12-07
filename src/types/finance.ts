@@ -93,6 +93,10 @@ export interface MarketAssumptions {
   usdIdrRate: number;
   sgdIdrRate: number;
   sarIdrRate: number;
+  goldAntamBuybackPriceIdr: number;
+  goldAntamRetailPriceIdr: number;
+  eGoldBsiBuybackPriceIdr: number;
+  eGoldBsiRetailPriceIdr: number;
   goldPricePerGramIdr: number;
   lastSyncedAt?: string;
   autoSyncEnabled?: boolean;

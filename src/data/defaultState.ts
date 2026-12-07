@@ -7,6 +7,10 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     usdIdrRate: 16000,
     sgdIdrRate: 11900,
     sarIdrRate: 4250,
+    goldAntamBuybackPriceIdr: 1540000,
+    goldAntamRetailPriceIdr: 1585000,
+    eGoldBsiBuybackPriceIdr: 1535000,
+    eGoldBsiRetailPriceIdr: 1580000,
     goldPricePerGramIdr: 1585000,
   },
   wallets: [
@@ -42,22 +46,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       balance: 12500000,
       institution: 'Pegadaian / e-Mas',
     },
-    {
-      id: 'w-usd',
-      name: 'Tabungan Valas USD',
-      type: 'usd_cash',
-      currency: 'USD',
-      balance: 850,
-      institution: 'Broker Global (USD)',
-    },
-    {
-      id: 'w-sgd',
-      name: 'Tabungan Valas SGD',
-      type: 'usd_cash',
-      currency: 'SGD',
-      balance: 1500,
-      institution: 'Bank DBS / OCBC (SGD)',
-    },
+
     {
       id: 'w-zakat',
       name: 'Pos Zakat & Sedekah',
@@ -133,17 +122,31 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       updatedAt: '2026-12-01',
     },
     {
-      id: 'h-saham-global',
-      ticker: 'VALAS-FX',
-      name: 'Cadangan Tabungan Valas (USD & SGD)',
+      id: 'h-valas-usd',
+      ticker: 'USD',
+      name: 'Simpanan Tunai & Deposito USD',
       assetClass: 'valas',
       currency: 'USD',
-      units: 1000,
+      units: 850,
       unitLabel: 'unit',
-      avgBuyPrice: 1.0,
-      currentPrice: 1.0,
+      avgBuyPrice: 15800,
+      currentPrice: 16000,
       expectedCagr: 3.5,
-      dividendYield: 0,
+      dividendYield: 1.0,
+      updatedAt: '2026-12-01',
+    },
+    {
+      id: 'h-valas-sgd',
+      ticker: 'SGD',
+      name: 'Simpanan Tunai SGD',
+      assetClass: 'valas',
+      currency: 'SGD',
+      units: 1500,
+      unitLabel: 'unit',
+      avgBuyPrice: 11700,
+      currentPrice: 11900,
+      expectedCagr: 3.2,
+      dividendYield: 0.8,
       updatedAt: '2026-12-01',
     },
     {
@@ -329,7 +332,12 @@ export function loadFinanceState(): FinanceAppState {
       market: { ...DEFAULT_FINANCE_STATE.market, ...(parsed.market ?? {}) },
       wallets: Array.isArray(parsed.wallets)
         ? parsed.wallets.filter(
-            (w) => w.id !== 'w-rdn' && !(w.type === 'rdn' && w.name === 'RDN Investasi')
+            (w) =>
+              w.id !== 'w-usd' &&
+              w.id !== 'w-sgd' &&
+              w.type !== 'usd_cash' &&
+              w.id !== 'w-rdn' &&
+              !(w.type === 'rdn' && w.name === 'RDN Investasi')
           )
         : DEFAULT_FINANCE_STATE.wallets,
       holdings: Array.isArray(parsed.holdings) ? parsed.holdings : DEFAULT_FINANCE_STATE.holdings,

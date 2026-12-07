@@ -22,7 +22,14 @@ interface InvestmentsViewProps {
   onOpenSellModal: (holding: InvestmentHolding) => void;
   onUpdateHoldingPrice: (holdingId: string, newPrice: number) => void;
   onDeleteHolding: (holdingId: string) => void;
-  onUpdateMarket: (usdIdrRate: number, goldPricePerGramIdr: number, syncGoldHoldings: boolean) => void;
+  onUpdateMarket: (
+    usdIdrRate: number,
+    goldAntamBuybackPriceIdr: number,
+    goldAntamRetailPriceIdr: number,
+    eGoldBsiBuybackPriceIdr: number,
+    eGoldBsiRetailPriceIdr: number,
+    syncGoldHoldings: boolean
+  ) => void;
 }
 
 export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
@@ -44,16 +51,33 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [usdInput, setUsdInput] = useState(String(state.market.usdIdrRate));
-  const [goldInput, setGoldInput] = useState(String(state.market.goldPricePerGramIdr));
+  const [antamBuybackInput, setAntamBuybackInput] = useState(
+    String(state.market.goldAntamBuybackPriceIdr || 1540000)
+  );
+  const [antamRetailInput, setAntamRetailInput] = useState(
+    String(state.market.goldAntamRetailPriceIdr || 1585000)
+  );
+  const [bsiBuybackInput, setBsiBuybackInput] = useState(
+    String(state.market.eGoldBsiBuybackPriceIdr || 1535000)
+  );
+  const [bsiRetailInput, setBsiRetailInput] = useState(
+    String(state.market.eGoldBsiRetailPriceIdr || 1580000)
+  );
   const [marketSavedMsg, setMarketSavedMsg] = useState('');
 
   useEffect(() => {
     setUsdInput(String(Math.round(state.market.usdIdrRate)));
-  }, [state.market.usdIdrRate]);
-
-  useEffect(() => {
-    setGoldInput(String(Math.round(state.market.goldPricePerGramIdr)));
-  }, [state.market.goldPricePerGramIdr]);
+    setAntamBuybackInput(String(Math.round(state.market.goldAntamBuybackPriceIdr || 1540000)));
+    setAntamRetailInput(String(Math.round(state.market.goldAntamRetailPriceIdr || 1585000)));
+    setBsiBuybackInput(String(Math.round(state.market.eGoldBsiBuybackPriceIdr || 1535000)));
+    setBsiRetailInput(String(Math.round(state.market.eGoldBsiRetailPriceIdr || 1580000)));
+  }, [
+    state.market.usdIdrRate,
+    state.market.goldAntamBuybackPriceIdr,
+    state.market.goldAntamRetailPriceIdr,
+    state.market.eGoldBsiBuybackPriceIdr,
+    state.market.eGoldBsiRetailPriceIdr,
+  ]);
 
   const totals = useMemo(() => calculatePortfolioTotals(state), [state]);
 
@@ -72,9 +96,12 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   const handleApplyMarket = (syncGold: boolean) => {
     const usd = Math.max(1000, Number(usdInput) || state.market.usdIdrRate);
-    const gold = Math.max(100000, Number(goldInput) || state.market.goldPricePerGramIdr);
-    onUpdateMarket(usd, gold, syncGold);
-    setMarketSavedMsg(syncGold ? 'Kurs & harga emas disinkronkan' : 'Asumsi pasar disimpan');
+    const antamBb = Math.max(100000, Number(antamBuybackInput) || state.market.goldAntamBuybackPriceIdr);
+    const antamRt = Math.max(100000, Number(antamRetailInput) || state.market.goldAntamRetailPriceIdr);
+    const bsiBb = Math.max(100000, Number(bsiBuybackInput) || state.market.eGoldBsiBuybackPriceIdr);
+    const bsiRt = Math.max(100000, Number(bsiRetailInput) || state.market.eGoldBsiRetailPriceIdr);
+    onUpdateMarket(usd, antamBb, antamRt, bsiBb, bsiRt, syncGold);
+    setMarketSavedMsg(syncGold ? 'Kurs & acuan harga emas diperbarui' : 'Asumsi pasar disimpan');
     setTimeout(() => setMarketSavedMsg(''), 2500);
   };
 
@@ -205,14 +232,53 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Emas / Gram (IDR)
+                  Harga Buyback Emas Antam / Gram (IDR)
                 </label>
                 <input
                   type="number"
                   min="100000"
-                  step="5000"
-                  value={goldInput}
-                  onChange={(e) => setGoldInput(e.target.value)}
+                  step="1000"
+                  value={antamBuybackInput}
+                  onChange={(e) => setAntamBuybackInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Harga Beli Emas Antam / Gram (IDR)
+                </label>
+                <input
+                  type="number"
+                  min="100000"
+                  step="1000"
+                  value={antamRetailInput}
+                  onChange={(e) => setAntamRetailInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Harga Buyback e-Emas BSI / Gram (IDR)
+                </label>
+                <input
+                  type="number"
+                  min="100000"
+                  step="1000"
+                  value={bsiBuybackInput}
+                  onChange={(e) => setBsiBuybackInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Harga Beli e-Emas BSI / Gram (IDR)
+                </label>
+                <input
+                  type="number"
+                  min="100000"
+                  step="1000"
+                  value={bsiRetailInput}
+                  onChange={(e) => setBsiRetailInput(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
                 />
               </div>

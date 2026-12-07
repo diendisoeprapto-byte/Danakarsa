@@ -211,17 +211,22 @@ export default function App() {
     };
   }, [authReady, cloudUid, firebaseUser]);
 
-  // One-time cleanup of any previously seeded RDN Sekuritas wallet in Firestore
-  const cleanedRdnUidRef = useRef<string | null>(null);
+  // One-time cleanup of any previously seeded RDN or Valas wallets in Firestore
+  const cleanedValasUidRef = useRef<string | null>(null);
   useEffect(() => {
     if (!cloudUid || cloudLoading || state.wallets.length === 0) return;
-    if (cleanedRdnUidRef.current === cloudUid) return;
-    const rdnWallets = state.wallets.filter(
-      (w) => w.id === 'w-rdn' || (w.type === 'rdn' && w.name === 'RDN Investasi')
+    if (cleanedValasUidRef.current === cloudUid) return;
+    const obsoleteWallets = state.wallets.filter(
+      (w) =>
+        w.id === 'w-rdn' ||
+        w.id === 'w-usd' ||
+        w.id === 'w-sgd' ||
+        w.type === 'usd_cash' ||
+        (w.type === 'rdn' && w.name === 'RDN Investasi')
     );
-    cleanedRdnUidRef.current = cloudUid;
-    if (rdnWallets.length === 0) return;
-    for (const w of rdnWallets) {
+    cleanedValasUidRef.current = cloudUid;
+    if (obsoleteWallets.length === 0) return;
+    for (const w of obsoleteWallets) {
       void deleteCloudWallet(cloudUid, w.id);
     }
   }, [cloudUid, cloudLoading, state.wallets]);
@@ -673,11 +678,22 @@ export default function App() {
 
   const handleUpdateMarket = (
     usdIdrRate: number,
-    goldPricePerGramIdr: number,
+    goldAntamBuybackPriceIdr: number,
+    goldAntamRetailPriceIdr: number,
+    eGoldBsiBuybackPriceIdr: number,
+    eGoldBsiRetailPriceIdr: number,
     syncGoldHoldings: boolean
   ) => {
     if (cloudUid) {
-      const nextMarket = { ...stateRef.current.market, usdIdrRate, goldPricePerGramIdr };
+      const nextMarket = {
+        ...stateRef.current.market,
+        usdIdrRate,
+        goldAntamBuybackPriceIdr,
+        goldAntamRetailPriceIdr,
+        eGoldBsiBuybackPriceIdr,
+        eGoldBsiRetailPriceIdr,
+        goldPricePerGramIdr: goldAntamBuybackPriceIdr,
+      };
       void saveCloudMarketSettings(
         cloudUid,
         nextMarket,
@@ -688,12 +704,22 @@ export default function App() {
     const today = new Date().toISOString().slice(0, 10);
     setState((prev) => ({
       ...prev,
-      market: { ...prev.market, usdIdrRate, goldPricePerGramIdr },
+      market: {
+        ...prev.market,
+        usdIdrRate,
+        goldAntamBuybackPriceIdr,
+        goldAntamRetailPriceIdr,
+        eGoldBsiBuybackPriceIdr,
+        eGoldBsiRetailPriceIdr,
+        goldPricePerGramIdr: goldAntamBuybackPriceIdr,
+      },
       holdings: syncGoldHoldings
         ? prev.holdings.map((h) =>
-            h.assetClass === 'emas' || h.assetClass === 'e_emas'
-              ? { ...h, currentPrice: goldPricePerGramIdr, updatedAt: today }
-              : h
+            h.assetClass === 'emas'
+              ? { ...h, currentPrice: goldAntamBuybackPriceIdr, updatedAt: today }
+              : h.assetClass === 'e_emas'
+                ? { ...h, currentPrice: eGoldBsiBuybackPriceIdr, updatedAt: today }
+                : h
           )
         : prev.holdings,
     }));

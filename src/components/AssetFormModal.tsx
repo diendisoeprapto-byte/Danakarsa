@@ -166,13 +166,19 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setExpectedCagr('5.5');
       setDividendYield('0');
     } else if (cat === 'emas') {
-      setTicker(goldType === 'emas' ? 'ANTAM' : 'E-EMAS');
-      setName(goldType === 'emas' ? 'Emas Batangan Antam 24K' : 'Tabungan e-Emas Digital');
+      const isAntam = goldType === 'emas';
+      setTicker(isAntam ? 'ANTAM' : 'E-EMAS');
+      setName(isAntam ? 'Emas Batangan Antam 24K' : 'e-Emas Bank Syariah Indonesia (BSI)');
       setCurrency('IDR');
       setUnitLabel('gram');
-      const gPrice = String(state.market.goldPricePerGramIdr || 1585000);
-      setAvgBuyPrice(gPrice);
-      setCurrentPrice(gPrice);
+      const retail = isAntam
+        ? String(state.market.goldAntamRetailPriceIdr || 1585000)
+        : String(state.market.eGoldBsiRetailPriceIdr || 1580000);
+      const buyback = isAntam
+        ? String(state.market.goldAntamBuybackPriceIdr || 1540000)
+        : String(state.market.eGoldBsiBuybackPriceIdr || 1535000);
+      setAvgBuyPrice(retail);
+      setCurrentPrice(buyback);
       setExpectedCagr('8.2');
       setDividendYield('0');
     } else if (cat === 'valas') {
@@ -584,6 +590,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     setTicker('ANTAM');
                     setName('Emas Batangan Antam 24K');
                     setUnitLabel('gram');
+                    setAvgBuyPrice(String(state.market.goldAntamRetailPriceIdr || 1585000));
+                    setCurrentPrice(String(state.market.goldAntamBuybackPriceIdr || 1540000));
                   }}
                   className="text-emerald-600"
                 />
@@ -597,12 +605,14 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                   onChange={() => {
                     setGoldType('e_emas');
                     setTicker('E-EMAS');
-                    setName('e-Emas Digital');
+                    setName('e-Emas Bank Syariah Indonesia (BSI)');
                     setUnitLabel('gram');
+                    setAvgBuyPrice(String(state.market.eGoldBsiRetailPriceIdr || 1580000));
+                    setCurrentPrice(String(state.market.eGoldBsiBuybackPriceIdr || 1535000));
                   }}
                   className="text-emerald-600"
                 />
-                <span>e-Emas Digital</span>
+                <span>e-Emas Digital (BSI)</span>
               </label>
             </div>
           )}
