@@ -19,7 +19,7 @@ import {
   getAvailableExpenseMonths,
   getDefaultIncomeMonth,
   INCOME_CATEGORY_PRESETS,
-  toIDR,
+  txAmountToIDR,
 } from '../utils/financeMath';
 import { ActiveTab } from './HeaderBar';
 
@@ -654,9 +654,9 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                         <p className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                           +{formatCurrency(tx.amount, tx.currency)}
                         </p>
-                        {tx.currency === 'USD' && (
+                        {tx.currency !== 'IDR' && (
                           <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            ≈ {formatIDR(toIDR(tx.amount, tx.currency, state.market.usdIdrRate))}
+                            ≈ {formatIDR(txAmountToIDR(tx, state.market))}
                           </p>
                         )}
                       </td>

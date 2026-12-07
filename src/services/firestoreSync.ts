@@ -23,6 +23,7 @@ import {
   InvestmentHolding,
   MarketAssumptions,
   ProjectionConfig,
+  TaxSettings,
   TransactionRecord,
   WalletAccount,
 } from '../types/finance';
@@ -31,14 +32,20 @@ import type { TransactionSubmitPayload } from '../components/TransactionModal';
 const ASSET_CLASSES: AssetClass[] = [
   'saham_idx',
   'saham_us',
+  'valas',
   'etf',
   'rdpu',
   'rdpo',
   'rdpt',
+  'sukuk',
   'emas',
   'e_emas',
-  'valas',
 ];
+
+function sanitizeCurrency(raw: unknown): CurrencyCode {
+  if (raw === 'USD' || raw === 'SGD' || raw === 'SAR') return raw;
+  return 'IDR';
+}
 
 function sanitizeId(raw: string, prefix = 'doc'): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
@@ -77,13 +84,37 @@ function sanitizeMarket(market: MarketAssumptions): Record<string, unknown> {
       market.sgdIdrRate ?? 11900,
       1,
       1_000_000,
-      DEFAULT_FINANCE_STATE.market.sgdIdrRate ?? 11900
+      DEFAULT_FINANCE_STATE.market.sgdIdrRate
     ),
     sarIdrRate: clampNum(
       market.sarIdrRate ?? 4250,
       1,
       1_000_000,
-      DEFAULT_FINANCE_STATE.market.sarIdrRate ?? 4250
+      DEFAULT_FINANCE_STATE.market.sarIdrRate
+    ),
+    goldAntamBuybackPriceIdr: clampNum(
+      market.goldAntamBuybackPriceIdr ?? DEFAULT_FINANCE_STATE.market.goldAntamBuybackPriceIdr,
+      1,
+      100_000_000,
+      DEFAULT_FINANCE_STATE.market.goldAntamBuybackPriceIdr
+    ),
+    goldAntamRetailPriceIdr: clampNum(
+      market.goldAntamRetailPriceIdr ?? DEFAULT_FINANCE_STATE.market.goldAntamRetailPriceIdr,
+      1,
+      100_000_000,
+      DEFAULT_FINANCE_STATE.market.goldAntamRetailPriceIdr
+    ),
+    eGoldBsiBuybackPriceIdr: clampNum(
+      market.eGoldBsiBuybackPriceIdr ?? DEFAULT_FINANCE_STATE.market.eGoldBsiBuybackPriceIdr,
+      1,
+      100_000_000,
+      DEFAULT_FINANCE_STATE.market.eGoldBsiBuybackPriceIdr
+    ),
+    eGoldBsiRetailPriceIdr: clampNum(
+      market.eGoldBsiRetailPriceIdr ?? DEFAULT_FINANCE_STATE.market.eGoldBsiRetailPriceIdr,
+      1,
+      100_000_000,
+      DEFAULT_FINANCE_STATE.market.eGoldBsiRetailPriceIdr
     ),
     goldPricePerGramIdr: clampNum(
       market.goldPricePerGramIdr,
@@ -95,6 +126,12 @@ function sanitizeMarket(market: MarketAssumptions): Record<string, unknown> {
   };
   if (typeof market.lastSyncedAt === 'string' && market.lastSyncedAt.trim()) {
     clean.lastSyncedAt = clampStr(market.lastSyncedAt, 40);
+  }
+  if (typeof market.fxSource === 'string' && market.fxSource.trim()) {
+    clean.fxSource = clampStr(market.fxSource, 100);
+  }
+  if (typeof market.fxSyncedAt === 'string' && market.fxSyncedAt.trim()) {
+    clean.fxSyncedAt = clampStr(market.fxSyncedAt, 40);
   }
   return clean;
 }
@@ -136,6 +173,7 @@ function sanitizeProjection(p: ProjectionConfig): Record<string, unknown> {
       DEFAULT_FINANCE_STATE.projection.safeWithdrawalRatePct
     ),
     simulationMode: p.simulationMode === 'custom_allocation' ? 'custom_allocation' : 'portfolio',
+    dripEnabled: Boolean(p.dripEnabled ?? true),
     assetClassCagr: sanitizeAssetMap(
       p.assetClassCagr,
       DEFAULT_FINANCE_STATE.projection.assetClassCagr,
@@ -151,6 +189,30 @@ function sanitizeProjection(p: ProjectionConfig): Record<string, unknown> {
   };
 }
 
+function sanitizeTaxSettings(t?: TaxSettings): Record<string, unknown> {
+  const def = DEFAULT_FINANCE_STATE.taxSettings ?? {
+    taxYear: new Date().getFullYear(),
+    sahamIdDividendReinvested: true,
+    pph17RatePct: 15 as const,
+    usWithholdingCreditIdr: 0,
+    goldHasNpwp: true,
+  };
+  const rawRate = Number(t?.pph17RatePct ?? def.pph17RatePct);
+  const pph17RatePct = [5, 15, 25, 30, 35].includes(rawRate) ? rawRate : 15;
+  return {
+    taxYear: clampNum(t?.taxYear, 2000, 2100, def.taxYear),
+    sahamIdDividendReinvested: Boolean(t?.sahamIdDividendReinvested ?? def.sahamIdDividendReinvested),
+    pph17RatePct,
+    usWithholdingCreditIdr: clampNum(
+      t?.usWithholdingCreditIdr,
+      0,
+      100_000_000_000,
+      def.usWithholdingCreditIdr
+    ),
+    goldHasNpwp: Boolean(t?.goldHasNpwp ?? def.goldHasNpwp),
+  };
+}
+
 function buildWalletWritePayload(
   uid: string,
   w: Omit<WalletAccount, 'id'>,
@@ -160,7 +222,7 @@ function buildWalletWritePayload(
     ownerId: uid,
     name: clampStr(w.name, 80, 'Dompet'),
     type: w.type,
-    currency: w.currency === 'USD' ? 'USD' : 'IDR',
+    currency: sanitizeCurrency(w.currency),
     balance: clampNum(w.balance, 0, 100_000_000_000_000, 0),
     institution: clampStr(w.institution, 80, ''),
     updatedAt: serverTimestamp(),
@@ -181,7 +243,7 @@ function buildHoldingWritePayload(
     ticker: clampStr(h.ticker, 24, 'ASET').toUpperCase(),
     name: clampStr(h.name, 120, h.ticker || 'Aset Investasi'),
     assetClass: ASSET_CLASSES.includes(h.assetClass) ? h.assetClass : 'saham_idx',
-    currency: h.currency === 'USD' ? 'USD' : 'IDR',
+    currency: sanitizeCurrency(h.currency),
     units: clampNum(h.units, 0, 100_000_000_000, 0),
     unitLabel: h.unitLabel,
     avgBuyPrice: clampNum(h.avgBuyPrice, 0, 10_000_000_000, 0),
@@ -191,6 +253,18 @@ function buildHoldingWritePayload(
     priceUpdatedDate: clampStr(h.updatedAt, 20, new Date().toISOString().slice(0, 10)),
     updatedAt: serverTimestamp(),
   };
+  if (typeof h.historicalCagr === 'number' && Number.isFinite(h.historicalCagr)) {
+    payload.historicalCagr = clampNum(h.historicalCagr, -100, 200, h.expectedCagr);
+  }
+  if (typeof h.firstPurchasedAt === 'string' && h.firstPurchasedAt.trim()) {
+    payload.firstPurchasedAt = clampStr(h.firstPurchasedAt, 20);
+  }
+  if (typeof h.couponRate === 'number' && Number.isFinite(h.couponRate)) {
+    payload.couponRate = clampNum(h.couponRate, 0, 100, 0);
+  }
+  if (typeof h.maturityDate === 'string' && h.maturityDate.trim()) {
+    payload.maturityDate = clampStr(h.maturityDate, 20);
+  }
   if (typeof h.googleSymbol === 'string' && h.googleSymbol.trim()) {
     payload.googleSymbol = clampStr(h.googleSymbol, 40);
   }
@@ -224,7 +298,7 @@ function buildTransactionWritePayload(
     date: clampStr(tx.date, 20, new Date().toISOString().slice(0, 10)),
     type: tx.type,
     amount: clampNum(tx.amount, 0.0001, 100_000_000_000_000, 1),
-    currency: tx.currency === 'USD' ? 'USD' : 'IDR',
+    currency: sanitizeCurrency(tx.currency),
     walletId: sanitizeId(tx.walletId, 'w'),
     category: clampStr(tx.category, 80, 'Transaksi'),
     note: clampStr(tx.note, 300, ''),
@@ -248,6 +322,9 @@ function buildTransactionWritePayload(
   }
   if (typeof tx.unitPrice === 'number' && Number.isFinite(tx.unitPrice) && tx.unitPrice >= 0) {
     payload.unitPrice = tx.unitPrice;
+  }
+  if (typeof tx.realizedGainIdr === 'number' && Number.isFinite(tx.realizedGainIdr)) {
+    payload.realizedGainIdr = tx.realizedGainIdr;
   }
   return payload;
 }
@@ -282,6 +359,7 @@ export async function ensureUserDocument(user: User): Promise<void> {
           seeded: false,
           market: sanitizeMarket(DEFAULT_FINANCE_STATE.market),
           projection: sanitizeProjection(DEFAULT_FINANCE_STATE.projection),
+          taxSettings: sanitizeTaxSettings(DEFAULT_FINANCE_STATE.taxSettings),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -314,6 +392,7 @@ export interface CloudSyncCallbacks {
   onConfig: (data: {
     market: MarketAssumptions;
     projection: ProjectionConfig;
+    taxSettings: TaxSettings;
     seeded: boolean;
   }) => void;
   onWallets: (wallets: WalletAccount[]) => void;
@@ -340,6 +419,7 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
         projection: {
           ...DEFAULT_FINANCE_STATE.projection,
           ...(d.projection ?? {}),
+          dripEnabled: d.projection?.dripEnabled ?? true,
           assetClassCagr: {
             ...DEFAULT_FINANCE_STATE.projection.assetClassCagr,
             ...(d.projection?.assetClassCagr ?? {}),
@@ -348,6 +428,14 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
             ...DEFAULT_FINANCE_STATE.projection.customAllocationPct,
             ...(d.projection?.customAllocationPct ?? {}),
           },
+        },
+        taxSettings: {
+          taxYear: new Date().getFullYear(),
+          sahamIdDividendReinvested: true,
+          pph17RatePct: 15,
+          usWithholdingCreditIdr: 0,
+          goldHasNpwp: true,
+          ...(d.taxSettings ?? {}),
         },
       });
     },
@@ -398,6 +486,10 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
           currentPrice: Number(d.currentPrice ?? 0),
           expectedCagr: Number(d.expectedCagr ?? 0),
           dividendYield: Number(d.dividendYield ?? 0),
+          historicalCagr: typeof d.historicalCagr === 'number' ? d.historicalCagr : undefined,
+          firstPurchasedAt: typeof d.firstPurchasedAt === 'string' ? d.firstPurchasedAt : undefined,
+          couponRate: typeof d.couponRate === 'number' ? d.couponRate : undefined,
+          maturityDate: typeof d.maturityDate === 'string' ? d.maturityDate : undefined,
           updatedAt: String(d.priceUpdatedDate ?? new Date().toISOString().slice(0, 10)),
           googleSymbol: typeof d.googleSymbol === 'string' ? d.googleSymbol : undefined,
           dayChange: typeof d.dayChange === 'number' ? d.dayChange : undefined,
@@ -440,6 +532,7 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
             assetClass: d.assetClass,
             units: typeof d.units === 'number' ? d.units : undefined,
             unitPrice: typeof d.unitPrice === 'number' ? d.unitPrice : undefined,
+            realizedGainIdr: typeof d.realizedGainIdr === 'number' ? d.realizedGainIdr : undefined,
             note: String(d.note ?? ''),
           };
         })
@@ -466,15 +559,15 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
  */
 export async function seedStarterCloudPortfolio(uid: string): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
-  const starterWallets = DEFAULT_FINANCE_STATE.wallets.slice(0, 2); // 2 docs
-  const starterHoldings = [
-    DEFAULT_FINANCE_STATE.holdings[0], // BBCA (IDX)
-    DEFAULT_FINANCE_STATE.holdings[2], // AAPL (US)
-    DEFAULT_FINANCE_STATE.holdings[3], // VOO (ETF)
-    DEFAULT_FINANCE_STATE.holdings[5], // SMMF (RDPU)
-    DEFAULT_FINANCE_STATE.holdings[9], // E-EMAS
-  ]; // 5 docs
-  const starterTxs = DEFAULT_FINANCE_STATE.transactions.slice(0, 2); // 2 docs (+1 config = 10 docs)
+  const starterWallets = DEFAULT_FINANCE_STATE.wallets.slice(0, 2); // 2 docs: w-main, w-emergency
+  const starterTickers = ['BBCA', 'AAPL', 'VOO', 'SMMF', 'E-EMAS'];
+  const starterHoldings = starterTickers
+    .map((t) => DEFAULT_FINANCE_STATE.holdings.find((h) => h.ticker === t))
+    .filter((h): h is InvestmentHolding => Boolean(h)); // 5 docs
+  const starterTxs = DEFAULT_FINANCE_STATE.transactions.slice(0, 2).map((tx) => ({
+    ...tx,
+    walletId: starterWallets[0]?.id ?? 'w-main',
+  })); // 2 docs (+1 config = 10 docs)
 
   try {
     const batch = writeBatch(db);
@@ -609,6 +702,7 @@ export async function replaceCloudPortfolioState(
         seeded: true,
         market: sanitizeMarket(nextState.market),
         projection: sanitizeProjection(nextState.projection),
+        taxSettings: sanitizeTaxSettings(nextState.taxSettings),
         updatedAt: serverTimestamp(),
       })
     );
@@ -748,9 +842,25 @@ export async function saveCloudMarketSettings(
     });
     if (goldHoldingsToSync && goldHoldingsToSync.length > 0) {
       for (const h of goldHoldingsToSync) {
-        if (h.assetClass === 'emas' || h.assetClass === 'e_emas') {
+        if (h.assetClass === 'emas') {
           batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), {
-            currentPrice: clampNum(market.goldPricePerGramIdr, 0, 10_000_000_000, h.currentPrice),
+            currentPrice: clampNum(
+              market.goldAntamBuybackPriceIdr || market.goldPricePerGramIdr,
+              0,
+              10_000_000_000,
+              h.currentPrice
+            ),
+            priceUpdatedDate: today,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (h.assetClass === 'e_emas') {
+          batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), {
+            currentPrice: clampNum(
+              market.eGoldBsiBuybackPriceIdr || market.goldPricePerGramIdr,
+              0,
+              10_000_000_000,
+              h.currentPrice
+            ),
             priceUpdatedDate: today,
             updatedAt: serverTimestamp(),
           });
@@ -776,6 +886,19 @@ export async function saveCloudProjection(uid: string, projection: ProjectionCon
   }
 }
 
+export async function saveCloudTaxSettings(uid: string, taxSettings: TaxSettings): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const path = `users/${safeUid}/config/main`;
+  try {
+    await updateDoc(doc(db, 'users', safeUid, 'config', 'main'), {
+      taxSettings: sanitizeTaxSettings(taxSettings),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function syncCloudMarketQuotes(
   uid: string,
   nextMarket: MarketAssumptions,
@@ -785,6 +908,8 @@ export async function syncCloudMarketQuotes(
     googleSymbol: string;
     dayChange: number;
     dayChangePct: number;
+    dividendYield?: number;
+    historicalCagr?: number;
     priceSource: string;
     sourceUrl: string;
     lastSyncedAt: string;
@@ -812,6 +937,12 @@ export async function syncCloudMarketQuotes(
         lastSyncedAt: clampStr(h.lastSyncedAt, 40),
         updatedAt: serverTimestamp(),
       };
+      if (typeof h.dividendYield === 'number' && Number.isFinite(h.dividendYield)) {
+        updates.dividendYield = clampNum(h.dividendYield, 0, 100, 0);
+      }
+      if (typeof h.historicalCagr === 'number' && Number.isFinite(h.historicalCagr)) {
+        updates.historicalCagr = clampNum(h.historicalCagr, -100, 200, 0);
+      }
       batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), updates);
     }
 
@@ -832,17 +963,24 @@ export async function commitCloudTransaction(
 
   try {
     const batch = writeBatch(db);
-    const rate = currentState.market.usdIdrRate || 16250;
+    const usdRate = currentState.market.usdIdrRate || 16000;
+    const sgdRate = currentState.market.sgdIdrRate || 11900;
+    const sarRate = currentState.market.sarIdrRate || 4250;
+
+    const rateForCurrency = (c: CurrencyCode): number => {
+      if (c === 'USD') return usdRate;
+      if (c === 'SGD') return sgdRate;
+      if (c === 'SAR') return sarRate;
+      return 1;
+    };
 
     const computeNewWalletBalance = (
       wallet: WalletAccount,
       delta: number,
       txCurrency: CurrencyCode
     ): number => {
-      let converted = delta;
-      if (wallet.currency !== txCurrency) {
-        converted = txCurrency === 'USD' ? delta * rate : delta / rate;
-      }
+      const deltaIdr = delta * rateForCurrency(txCurrency);
+      const converted = wallet.currency === txCurrency ? delta : deltaIdr / rateForCurrency(wallet.currency);
       return clampNum(wallet.balance + converted, 0, 100_000_000_000_000, 0);
     };
 
@@ -916,7 +1054,9 @@ export async function commitCloudTransaction(
               avgBuyPrice: buyPrice,
               currentPrice: buyPrice,
               expectedCagr: payload.expectedCagr ?? 9.0,
+              historicalCagr: payload.historicalCagr ?? payload.expectedCagr ?? 9.0,
               dividendYield: payload.dividendYield ?? 0,
+              firstPurchasedAt: payload.date,
               updatedAt: payload.date,
               googleSymbol: payload.googleSymbol,
               priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
@@ -952,6 +1092,22 @@ export async function commitCloudTransaction(
       }
     }
 
+    const linkedHolding = payload.holdingId
+      ? currentState.holdings.find((h) => h.id === payload.holdingId)
+      : undefined;
+    let computedRealizedGainIdr = payload.realizedGainIdr;
+    if (
+      payload.type === 'sell_investment' &&
+      typeof computedRealizedGainIdr !== 'number' &&
+      linkedHolding &&
+      typeof payload.units === 'number' &&
+      typeof payload.unitPrice === 'number'
+    ) {
+      const mult = linkedHolding.unitLabel === 'lot' ? 100 : 1;
+      const gainNative = (payload.unitPrice - linkedHolding.avgBuyPrice) * payload.units * mult;
+      computedRealizedGainIdr = gainNative * rateForCurrency(payload.currency);
+    }
+
     const txRecord: Omit<TransactionRecord, 'id'> = {
       date: payload.date,
       type: payload.type,
@@ -961,12 +1117,11 @@ export async function commitCloudTransaction(
       targetWalletId: payload.targetWalletId,
       category: payload.category,
       holdingId: payload.holdingId,
-      ticker:
-        payload.newTicker ??
-        currentState.holdings.find((h) => h.id === payload.holdingId)?.ticker,
-      assetClass: payload.assetClass,
+      ticker: payload.newTicker ?? payload.ticker ?? linkedHolding?.ticker,
+      assetClass: payload.assetClass ?? linkedHolding?.assetClass,
       units: payload.units,
       unitPrice: payload.unitPrice,
+      realizedGainIdr: computedRealizedGainIdr,
       note: payload.note,
     };
 
@@ -996,7 +1151,39 @@ export async function commitCloudAssetForm(
       (h) => (payload.holdingId && h.id === payload.holdingId) || h.ticker.toUpperCase() === payload.ticker.toUpperCase()
     );
 
-    if (payload.mode === 'existing') {
+    if (payload.actionType === 'edit_holding' && existingHolding) {
+      const editUpdates: Record<string, unknown> = {
+        ticker: clampStr(payload.ticker, 24, 'ASET').toUpperCase(),
+        name: clampStr(payload.name, 120, payload.ticker),
+        assetClass: ASSET_CLASSES.includes(payload.assetClass) ? payload.assetClass : existingHolding.assetClass,
+        currency: sanitizeCurrency(payload.currency),
+        units: clampNum(payload.units, 0, 100_000_000_000, existingHolding.units),
+        unitLabel: payload.unitLabel,
+        avgBuyPrice: clampNum(payload.avgBuyPrice, 0, 10_000_000_000, existingHolding.avgBuyPrice),
+        currentPrice: clampNum(payload.currentPrice, 0, 10_000_000_000, existingHolding.currentPrice),
+        expectedCagr: clampNum(payload.expectedCagr, -100, 200, existingHolding.expectedCagr),
+        historicalCagr: clampNum(
+          payload.historicalCagr ?? existingHolding.historicalCagr ?? payload.expectedCagr,
+          -100,
+          200,
+          payload.expectedCagr
+        ),
+        dividendYield: clampNum(payload.dividendYield, 0, 100, existingHolding.dividendYield),
+        firstPurchasedAt: clampStr(payload.firstPurchasedAt || existingHolding.firstPurchasedAt || today, 20),
+        priceUpdatedDate: today,
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.googleSymbol) {
+        editUpdates.googleSymbol = clampStr(payload.googleSymbol, 40);
+      }
+      if (payload.sourceUrl) {
+        editUpdates.sourceUrl = clampStr(payload.sourceUrl, 300);
+      }
+      batch.update(
+        doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')),
+        editUpdates
+      );
+    } else if (payload.mode === 'existing') {
       if (existingHolding) {
         const totalUnits = existingHolding.units + payload.units;
         const weightedAvg =
@@ -1008,6 +1195,18 @@ export async function commitCloudAssetForm(
           units: totalUnits,
           avgBuyPrice: weightedAvg,
           currentPrice: payload.currentPrice,
+          expectedCagr: clampNum(payload.expectedCagr, -100, 200, existingHolding.expectedCagr),
+          historicalCagr: clampNum(
+            payload.historicalCagr ?? existingHolding.historicalCagr ?? payload.expectedCagr,
+            -100,
+            200,
+            payload.expectedCagr
+          ),
+          dividendYield: clampNum(payload.dividendYield, 0, 100, existingHolding.dividendYield),
+          firstPurchasedAt: clampStr(
+            existingHolding.firstPurchasedAt || payload.firstPurchasedAt || today,
+            20
+          ),
           priceUpdatedDate: today,
           updatedAt: serverTimestamp(),
         });
@@ -1027,7 +1226,9 @@ export async function commitCloudAssetForm(
               avgBuyPrice: payload.avgBuyPrice,
               currentPrice: payload.currentPrice,
               expectedCagr: payload.expectedCagr,
+              historicalCagr: payload.historicalCagr ?? payload.expectedCagr,
               dividendYield: payload.dividendYield,
+              firstPurchasedAt: payload.firstPurchasedAt || today,
               updatedAt: today,
               googleSymbol: payload.googleSymbol,
               priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
@@ -1099,6 +1300,18 @@ export async function commitCloudAssetForm(
           units: totalUnits,
           avgBuyPrice: weightedAvg,
           currentPrice: payload.currentPrice,
+          expectedCagr: clampNum(payload.expectedCagr, -100, 200, existingHolding.expectedCagr),
+          historicalCagr: clampNum(
+            payload.historicalCagr ?? existingHolding.historicalCagr ?? payload.expectedCagr,
+            -100,
+            200,
+            payload.expectedCagr
+          ),
+          dividendYield: clampNum(payload.dividendYield, 0, 100, existingHolding.dividendYield),
+          firstPurchasedAt: clampStr(
+            existingHolding.firstPurchasedAt || payload.firstPurchasedAt || today,
+            20
+          ),
           priceUpdatedDate: today,
           updatedAt: serverTimestamp(),
         });
@@ -1118,7 +1331,9 @@ export async function commitCloudAssetForm(
               avgBuyPrice: payload.avgBuyPrice,
               currentPrice: payload.currentPrice,
               expectedCagr: payload.expectedCagr,
+              historicalCagr: payload.historicalCagr ?? payload.expectedCagr,
               dividendYield: payload.dividendYield,
+              firstPurchasedAt: payload.firstPurchasedAt || today,
               updatedAt: today,
               googleSymbol: payload.googleSymbol,
               priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',

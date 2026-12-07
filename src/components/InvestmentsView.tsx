@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { AssetClass, FinanceAppState, InvestmentHolding } from '../types/finance';
+import { AssetClass, FinanceAppState, InvestmentHolding, TaxSettings } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
   ASSET_CLASS_MAP,
+  calculateDjpTaxSummary,
   calculatePortfolioTotals,
   formatCurrency,
   formatIDR,
@@ -24,12 +25,15 @@ interface InvestmentsViewProps {
   onDeleteHolding: (holdingId: string) => void;
   onUpdateMarket: (
     usdIdrRate: number,
+    sgdIdrRate: number,
+    sarIdrRate: number,
     goldAntamBuybackPriceIdr: number,
     goldAntamRetailPriceIdr: number,
     eGoldBsiBuybackPriceIdr: number,
     eGoldBsiRetailPriceIdr: number,
     syncGoldHoldings: boolean
   ) => void;
+  onUpdateTaxSettings: (next: TaxSettings) => void;
 }
 
 export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
@@ -44,13 +48,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   onUpdateHoldingPrice,
   onDeleteHolding,
   onUpdateMarket,
+  onUpdateTaxSettings,
 }) => {
   const [selectedClass, setSelectedClass] = useState<'all' | AssetClass>('all');
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showSptAssets, setShowSptAssets] = useState(false);
 
   const [usdInput, setUsdInput] = useState(String(state.market.usdIdrRate));
+  const [sgdInput, setSgdInput] = useState(String(state.market.sgdIdrRate || 11900));
+  const [sarInput, setSarInput] = useState(String(state.market.sarIdrRate || 4250));
   const [antamBuybackInput, setAntamBuybackInput] = useState(
     String(state.market.goldAntamBuybackPriceIdr || 1540000)
   );
@@ -67,12 +75,16 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   useEffect(() => {
     setUsdInput(String(Math.round(state.market.usdIdrRate)));
+    setSgdInput(String(Math.round(state.market.sgdIdrRate || 11900)));
+    setSarInput(String(Math.round(state.market.sarIdrRate || 4250)));
     setAntamBuybackInput(String(Math.round(state.market.goldAntamBuybackPriceIdr || 1540000)));
     setAntamRetailInput(String(Math.round(state.market.goldAntamRetailPriceIdr || 1585000)));
     setBsiBuybackInput(String(Math.round(state.market.eGoldBsiBuybackPriceIdr || 1535000)));
     setBsiRetailInput(String(Math.round(state.market.eGoldBsiRetailPriceIdr || 1580000)));
   }, [
     state.market.usdIdrRate,
+    state.market.sgdIdrRate,
+    state.market.sarIdrRate,
     state.market.goldAntamBuybackPriceIdr,
     state.market.goldAntamRetailPriceIdr,
     state.market.eGoldBsiBuybackPriceIdr,
@@ -80,6 +92,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   ]);
 
   const totals = useMemo(() => calculatePortfolioTotals(state), [state]);
+  const djp = useMemo(() => calculateDjpTaxSummary(state), [state]);
+  const taxSettings: TaxSettings = state.taxSettings ?? {
+    taxYear: new Date().getFullYear(),
+    sahamIdDividendReinvested: true,
+    pph17RatePct: 15,
+    usWithholdingCreditIdr: 0,
+    goldHasNpwp: true,
+  };
+  const currentYear = new Date().getFullYear();
 
   const filteredHoldings = useMemo(() => {
     if (selectedClass === 'all') return state.holdings;
@@ -96,14 +117,34 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   const handleApplyMarket = (syncGold: boolean) => {
     const usd = Math.max(1000, Number(usdInput) || state.market.usdIdrRate);
+    const sgd = Math.max(1000, Number(sgdInput) || state.market.sgdIdrRate || 11900);
+    const sar = Math.max(500, Number(sarInput) || state.market.sarIdrRate || 4250);
     const antamBb = Math.max(100000, Number(antamBuybackInput) || state.market.goldAntamBuybackPriceIdr);
     const antamRt = Math.max(100000, Number(antamRetailInput) || state.market.goldAntamRetailPriceIdr);
     const bsiBb = Math.max(100000, Number(bsiBuybackInput) || state.market.eGoldBsiBuybackPriceIdr);
     const bsiRt = Math.max(100000, Number(bsiRetailInput) || state.market.eGoldBsiRetailPriceIdr);
-    onUpdateMarket(usd, antamBb, antamRt, bsiBb, bsiRt, syncGold);
-    setMarketSavedMsg(syncGold ? 'Kurs & acuan harga emas diperbarui' : 'Asumsi pasar disimpan');
+    onUpdateMarket(usd, sgd, sar, antamBb, antamRt, bsiBb, bsiRt, syncGold);
+    setMarketSavedMsg(syncGold ? 'Kurs & acuan harga emas diperbarui' : 'Asumsi kurs & pasar disimpan');
     setTimeout(() => setMarketSavedMsg(''), 2500);
   };
+
+  const formattedFxTime = state.market.fxSyncedAt
+    ? new Date(state.market.fxSyncedAt).toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : state.market.lastSyncedAt
+      ? new Date(state.market.lastSyncedAt).toLocaleString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'Belum disinkronkan';
 
   const autoSyncEnabled = state.market.autoSyncEnabled ?? true;
 
@@ -158,8 +199,39 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
             </div>
           </div>
 
-          {/* 9 Asset Classes Quick Summary Grid */}
-          <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {/* Portfolio CAGR & Dividend KPI Strip */}
+          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">CAGR Aktual</p>
+              <p className="mt-0.5 text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                {totals.portfolioActualCagr.toFixed(2)}% / thn
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">CAGR Historis 3–5Th</p>
+              <p className="mt-0.5 text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {totals.portfolioHistoricalCagr.toFixed(2)}% / thn
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Dividend Yield Live</p>
+              <p className="mt-0.5 text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                {totals.portfolioWeightedDividendYieldPct.toFixed(2)}%
+              </p>
+              <p className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                Est. {formatIDR(totals.totalAnnualYieldIdr)}/thn
+              </p>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Dividen Terealisasi</p>
+              <p className="mt-0.5 text-sm font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
+                {formatIDR(totals.totalRealizedDividendsIdr)}
+              </p>
+            </div>
+          </div>
+
+          {/* 10 Asset Classes Quick Summary Grid */}
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {ASSET_CLASS_LIST.map((meta) => {
               const bucket = totals.byAssetClass[meta.id];
               const isSelected = selectedClass === meta.id;
@@ -216,71 +288,156 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               </button>
             </div>
 
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Kurs 1 USD ke IDR (Google Finance USD-IDR)
-                </label>
-                <input
-                  type="number"
-                  min="1000"
-                  step="50"
-                  value={usdInput}
-                  onChange={(e) => setUsdInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
+            <div className="mt-4 space-y-4">
+              {/* Section 1: Nilai Tukar Valas Real-Time */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                    Kurs Valas Real-Time (CORS API)
+                  </h3>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    USD · SGD · SAR
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Kurs 1 USD (Dolar AS)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        min="1000"
+                        step="10"
+                        value={usdInput}
+                        onChange={(e) => setUsdInput(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Kurs 1 SGD (Dolar SG)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        min="1000"
+                        step="10"
+                        value={sgdInput}
+                        onChange={(e) => setSgdInput(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Kurs 1 SAR (Riyal Saudi)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        min="500"
+                        step="5"
+                        value={sarInput}
+                        onChange={(e) => setSarInput(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sumber Kurs Aktif & Waktu Update */}
+                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 text-[11px] space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium text-slate-600 dark:text-slate-400">Sumber Kurs:</span>
+                      <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                        {state.market.fxSource || 'open.er-api.com (Utama)'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                      <span>Pembaruan:</span>
+                      <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">{formattedFxTime}</span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Live Feed: open.er-api.com · Fallback: cdn.jsdelivr.net · Tersimpan otomatis di LocalStorage untuk referensi offline.
+                  </p>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Buyback Emas Antam / Gram (IDR)
-                </label>
-                <input
-                  type="number"
-                  min="100000"
-                  step="1000"
-                  value={antamBuybackInput}
-                  onChange={(e) => setAntamBuybackInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Beli Emas Antam / Gram (IDR)
-                </label>
-                <input
-                  type="number"
-                  min="100000"
-                  step="1000"
-                  value={antamRetailInput}
-                  onChange={(e) => setAntamRetailInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Buyback e-Emas BSI / Gram (IDR)
-                </label>
-                <input
-                  type="number"
-                  min="100000"
-                  step="1000"
-                  value={bsiBuybackInput}
-                  onChange={(e) => setBsiBuybackInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Harga Beli e-Emas BSI / Gram (IDR)
-                </label>
-                <input
-                  type="number"
-                  min="100000"
-                  step="1000"
-                  value={bsiRetailInput}
-                  onChange={(e) => setBsiRetailInput(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
+
+              {/* Section 2: Acuan Logam Mulia (Antam & e-Emas BSI) */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+                    Acuan Logam Mulia (IDR / Gram)
+                  </h3>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    Antam &amp; BSI
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Harga Buyback Emas Antam
+                    </label>
+                    <input
+                      type="number"
+                      min="100000"
+                      step="1000"
+                      value={antamBuybackInput}
+                      onChange={(e) => setAntamBuybackInput(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Harga Beli Butik Emas Antam
+                    </label>
+                    <input
+                      type="number"
+                      min="100000"
+                      step="1000"
+                      value={antamRetailInput}
+                      onChange={(e) => setAntamRetailInput(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Harga Buyback e-Emas BSI
+                    </label>
+                    <input
+                      type="number"
+                      min="100000"
+                      step="1000"
+                      value={bsiBuybackInput}
+                      onChange={(e) => setBsiBuybackInput(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Harga Beli e-Emas BSI
+                    </label>
+                    <input
+                      type="number"
+                      min="100000"
+                      step="1000"
+                      value={bsiRetailInput}
+                      onChange={(e) => setBsiRetailInput(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
               </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer pt-1">
@@ -393,13 +550,15 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   <th className="py-3 px-3 text-right">Harga Real-Time</th>
                   <th className="py-3 px-3 text-right">Nilai (IDR)</th>
                   <th className="py-3 px-3 text-right">Untung / Rugi</th>
+                  <th className="py-3 px-3 text-right">CAGR</th>
+                  <th className="py-3 px-3 text-right">Dividen / Yield</th>
                   <th className="py-3 pl-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {filteredHoldings.map((h) => {
                   const meta = ASSET_CLASS_MAP[h.assetClass];
-                  const m = getHoldingMetrics(h, state.market);
+                  const m = getHoldingMetrics(h, state.market, state.transactions);
                   const weightPct =
                     totals.totalInvestmentValueIdr > 0
                       ? (m.marketValueIdr / totals.totalInvestmentValueIdr) * 100
@@ -428,12 +587,17 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                             </a>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[210px]">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
                           {h.name} · {weightPct.toFixed(1)}%
                         </p>
                       </td>
                       <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        <p>{meta.shortLabel} · {h.expectedCagr}%/thn</p>
+                        <p>{meta.shortLabel}</p>
+                        {h.firstPurchasedAt && (
+                          <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                            Sejak {h.firstPurchasedAt}
+                          </p>
+                        )}
                         {h.googleSymbol && (
                           <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
                             {h.googleSymbol}
@@ -496,9 +660,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                           {formatIDR(m.marketValueIdr)}
                         </p>
-                        {h.currency === 'USD' && (
+                        {h.currency !== 'IDR' && (
                           <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            {formatCurrency(m.marketValueNative, 'USD')}
+                            {formatCurrency(m.marketValueNative, h.currency)}
                           </p>
                         )}
                       </td>
@@ -521,6 +685,45 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         >
                           {formatPct(m.gainPct, true)}
                         </p>
+                      </td>
+                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                        {m.isUnderOneYear || m.actualCagrPct === null ? (
+                          <p
+                            className={`text-xs font-mono tabular-nums font-semibold ${
+                              m.simpleTotalReturnPct >= 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            &lt;1th: {formatPct(m.simpleTotalReturnPct, true)}
+                          </p>
+                        ) : (
+                          <p
+                            className={`text-xs font-mono tabular-nums font-semibold ${
+                              m.actualCagrPct >= 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {formatPct(m.actualCagrPct, true)}/thn
+                          </p>
+                        )}
+                        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          Hist {m.historicalCagrPct.toFixed(1)}% · Tgt {h.expectedCagr.toFixed(1)}%
+                        </p>
+                      </td>
+                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                        <p className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                          {h.dividendYield.toFixed(2)}%
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          Est {formatIDR(m.estimatedAnnualIncomeIdr)}/thn
+                        </p>
+                        {m.realizedDividendsIdr > 0 && (
+                          <p className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                            Masuk {formatIDR(m.realizedDividendsIdr)}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3.5 pl-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -567,6 +770,275 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* Pajak Investasi DJP (Tahun Berjalan) & Zakat Maal 2.5% */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Pajak Investasi DJP (Tahun Berjalan {djp.taxYear}) &amp; Zakat Maal 2,5%
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Estimasi kewajiban perpajakan realisasi transaksi tahun berjalan sesuai peraturan DJP (PPh Final, PPh Ps. 17, PPh Ps. 22) &amp; perhitungan Zakat Maal atas harta bersih.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSptAssets((v) => !v)}
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            {showSptAssets
+              ? 'Sembunyikan Daftar Harta SPT'
+              : `Rekap Daftar Harta SPT (${djp.sptAssets.length})`}
+          </button>
+        </div>
+
+        {/* 4 Summary Strip Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Total Estimasi Pajak DJP</p>
+            <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+              {formatIDR(djp.totalEstimatedTaxIdr)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Tahun pajak {djp.taxYear}
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Sudah Dipotong Otomatis (Final)</p>
+            <p className="mt-1 text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+              {formatIDR(djp.totalWithheldFinalIdr)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Sekuritas, kustodian &amp; Antam/BSI
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Kurang Bayar Mandiri (Setor SPT)</p>
+            <p className="mt-1 text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+              {formatIDR(djp.totalSelfPaidSptIdr)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              PPh Ps. 17 saham US / ETF / dividen
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Estimasi Zakat Maal 2,5%</p>
+            <p className="mt-1 text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+              {djp.zakatMaalEligible ? formatIDR(djp.zakatMaalAmountIdr) : 'Belum Wajib'}
+            </p>
+            <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              Nisab 85g Emas: {formatIDR(djp.zakatMaalNisabIdr)}
+            </p>
+          </div>
+        </div>
+
+        {/* Interactive Tax Parameters */}
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 p-4 space-y-3">
+          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            Parameter Perhitungan DJP
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Tahun Pajak SPT
+              </label>
+              <select
+                value={taxSettings.taxYear}
+                onChange={(e) =>
+                  onUpdateTaxSettings({ ...taxSettings, taxYear: Number(e.target.value) })
+                }
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+              >
+                {[currentYear - 1, currentYear, currentYear + 1].map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Lapisan Tarif PPh Ps. 17 (Saham US / ETF)
+              </label>
+              <select
+                value={taxSettings.pph17RatePct}
+                onChange={(e) =>
+                  onUpdateTaxSettings({
+                    ...taxSettings,
+                    pph17RatePct: Number(e.target.value) as TaxSettings['pph17RatePct'],
+                  })
+                }
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+              >
+                {[5, 15, 25, 30, 35].map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate}% (PPh Ps. 17)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Kredit Pajak Luar Negeri PPh Ps. 24 (IDR)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="10000"
+                value={taxSettings.usWithholdingCreditIdr}
+                onChange={(e) =>
+                  onUpdateTaxSettings({
+                    ...taxSettings,
+                    usWithholdingCreditIdr: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={taxSettings.sahamIdDividendReinvested}
+                onChange={(e) =>
+                  onUpdateTaxSettings({
+                    ...taxSettings,
+                    sahamIdDividendReinvested: e.target.checked,
+                  })
+                }
+                className="rounded border-slate-300"
+              />
+              <span>Dividen Saham ID direinvestasikan ≥3 thn (0% PPh Final UU HPP)</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={taxSettings.goldHasNpwp}
+                onChange={(e) =>
+                  onUpdateTaxSettings({ ...taxSettings, goldHasNpwp: e.target.checked })
+                }
+                className="rounded border-slate-300"
+              />
+              <span>Memiliki NPWP untuk transaksi Logam Mulia (PPh Ps. 22: 0,25% / 1,5%)</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Per-Asset Class DJP Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <th className="py-2.5 pr-3">Kelas Aset</th>
+                <th className="py-2.5 px-3">Aturan DJP</th>
+                <th className="py-2.5 px-3 text-right">Realisasi (Jual / Gain / Dividen)</th>
+                <th className="py-2.5 px-3 text-right">Dipotong Final</th>
+                <th className="py-2.5 px-3 text-right">Setor Mandiri</th>
+                <th className="py-2.5 pl-3">Keterangan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              {djp.rows.map((row) => (
+                <tr key={row.assetClass} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    {row.label}
+                  </td>
+                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                    {row.taxRuleSummary}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                    {formatIDR(row.realizedSalesIdr + row.realizedDividendOrCouponIdr)}
+                    {row.realizedGainIdr > 0 && (
+                      <span className="block text-[10px] text-slate-500">
+                        Gain: {formatIDR(row.realizedGainIdr)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                    {row.isTaxExempt ? 'Bebas Pajak' : formatIDR(row.withheldFinalTaxIdr)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                    {row.isTaxExempt ? 'Bebas Pajak' : formatIDR(row.selfPaidTaxIdr)}
+                  </td>
+                  <td className="py-2.5 pl-3 text-slate-500 dark:text-slate-400">
+                    {row.statusNote}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Toggleable SPT Asset Summary Table */}
+        {showSptAssets && (
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Rekap Daftar Harta SPT Tahunan (Per 31 Desember {djp.taxYear})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Rekapitulasi nilai perolehan (Cost Basis) dan nilai pasar wajar seluruh instrumen investasi &amp; saldo kas untuk pengisian Lampiran Harta SPT.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pr-3">Kode Harta SPT</th>
+                    <th className="py-2 px-3">Kode / Ticker</th>
+                    <th className="py-2 px-3">Nama Harta</th>
+                    <th className="py-2 px-3 text-right">Harga Perolehan</th>
+                    <th className="py-2 pl-3 text-right">Nilai Pasar Akhir Tahun</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {djp.sptAssets.map((item) => (
+                    <tr key={item.id}>
+                      <td className="py-2 pr-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {item.sptCategory}
+                      </td>
+                      <td className="py-2 px-3 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {item.code}
+                      </td>
+                      <td className="py-2 px-3 text-slate-700 dark:text-slate-200">
+                        {item.name}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        {formatIDR(item.costBasisIdr)}
+                      </td>
+                      <td className="py-2 pl-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatIDR(item.yearEndMarketValueIdr)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold">
+                    <td colSpan={3} className="py-2.5 pr-3 text-slate-900 dark:text-slate-100">
+                      Total Daftar Harta SPT
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {formatIDR(djp.totalSptCostBasisIdr)}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                      {formatIDR(djp.totalSptMarketValueIdr)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </div>
         )}
       </section>

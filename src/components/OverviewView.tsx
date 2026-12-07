@@ -4,6 +4,7 @@ import { FinanceAppState } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
   ASSET_CLASS_MAP,
+  calculateDjpTaxSummary,
   calculateExpenseSummary,
   calculateIncomeSummary,
   calculateMultiDecadeProjection,
@@ -13,7 +14,7 @@ import {
   formatIDR,
   formatMonthLabel,
   formatPct,
-  toIDR,
+  txAmountToIDR,
 } from '../utils/financeMath';
 import { ActiveTab } from './HeaderBar';
 
@@ -31,6 +32,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenAssetModal,
 }) => {
   const totals = calculatePortfolioTotals(state);
+  const djp = calculateDjpTaxSummary(state);
   const proj = calculateMultiDecadeProjection(state, state.projection);
   const expenseSummary = calculateExpenseSummary(state, totals.activeCashflowMonth);
   const incomeSummary = calculateIncomeSummary(state, totals.activeCashflowMonth);
@@ -123,9 +125,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </p>
               </div>
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Estimasi CAGR Rata-Rata</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">CAGR Aktual / Historis</p>
                 <p className="mt-0.5 text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                  {totals.portfolioWeightedCagr.toFixed(2)}% / thn
+                  {totals.portfolioActualCagr.toFixed(2)}%{' '}
+                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                    (Hist {totals.portfolioHistoricalCagr.toFixed(1)}% · Yield {totals.portfolioWeightedDividendYieldPct.toFixed(2)}%)
+                  </span>
                 </p>
               </div>
             </div>
@@ -288,7 +293,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Alokasi Instrumen Investasi
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Distribusi Saham ID, Saham US, ETF, RDPU, RDPO, RDPT, Emas &amp; e-Emas
+                Distribusi Saham ID, Saham US, ETF, Valas, RDPU, RDPO, RDPT, Sukuk, Emas &amp; e-Emas
               </p>
             </div>
             <button
@@ -434,9 +439,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         {isInflow ? '+' : '-'}
                         {formatCurrency(tx.amount, tx.currency)}
                       </p>
-                      {tx.currency === 'USD' && (
+                      {tx.currency !== 'IDR' && (
                         <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          ≈ {formatIDR(toIDR(tx.amount, tx.currency, state.market.usdIdrRate))}
+                          ≈ {formatIDR(txAmountToIDR(tx, state.market))}
                         </p>
                       )}
                     </div>
@@ -445,6 +450,82 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               })}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Zakat Maal 2.5% & Pajak Investasi DJP Summary Pair */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Estimasi Zakat Maal (2,5%)
+              </h2>
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                Nisab 85g Emas: {formatCompactIDR(djp.zakatMaalNisabIdr)}
+              </span>
+            </div>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+              {djp.zakatMaalEligible ? formatIDR(djp.zakatMaalAmountIdr) : 'Belum Mencapai Nisab'}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Dihitung 2,5% atas total kekayaan bersih ({formatIDR(totals.totalNetWorthIdr)}) apabila telah memenuhi haul 1 tahun hijriah.
+            </p>
+          </div>
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Status: {djp.zakatMaalEligible ? 'Wajib Zakat Maal' : 'Di Bawah Nisab'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('wallet')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+            >
+              Kelola Pos Zakat
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                Pajak Investasi DJP ({djp.taxYear})
+              </h2>
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {djp.sptAssets.length} Item Harta SPT
+              </span>
+            </div>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+              {formatIDR(djp.totalEstimatedTaxIdr)}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <span>
+                Dipotong Final:{' '}
+                <strong className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                  {formatIDR(djp.totalWithheldFinalIdr)}
+                </strong>
+              </span>
+              <span>
+                Setor Mandiri (SPT):{' '}
+                <strong className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                  {formatIDR(djp.totalSelfPaidSptIdr)}
+                </strong>
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              PPh Final, Ps. 17 &amp; Ps. 22
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('investments')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+            >
+              Rincian Pajak &amp; Daftar Harta SPT
+            </button>
+          </div>
         </div>
       </section>
     </div>

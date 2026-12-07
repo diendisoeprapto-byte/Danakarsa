@@ -256,9 +256,19 @@ interface GoogleFinanceQuote {
   change: number;
   changePct: number;
   prevClose: number | null;
+  dividendYield?: number;
+  historicalCagr?: number;
   source: string;
   sourceUrl: string;
   fetchedAt: string;
+}
+
+interface YahooMetrics {
+  dividendYield?: number;
+  historicalCagr?: number;
+  price?: number;
+  prevClose?: number | null;
+  name?: string;
 }
 
 interface CacheEntry {
@@ -266,8 +276,15 @@ interface CacheEntry {
   quote: GoogleFinanceQuote | null;
 }
 
+interface YahooCacheEntry {
+  expiresAt: number;
+  metrics: YahooMetrics | null;
+}
+
 const QUOTE_CACHE = new Map<string, CacheEntry>();
+const YAHOO_CACHE = new Map<string, YahooCacheEntry>();
 const CACHE_TTL_MS = 20_000;
+const YAHOO_CACHE_TTL_MS = 300_000; // 5 minutes for 5y historical CAGR & TTM dividends
 const TROY_OUNCE_IN_GRAMS = 31.1034768;
 
 function sanitizeTicker(raw: string): string {
@@ -379,6 +396,145 @@ async function fetchSingleGoogleFinanceSymbol(
   return null;
 }
 
+function toYahooSymbol(ticker: string, assetClass?: string): string | null {
+  const clean = sanitizeTicker(ticker);
+  if (!clean) return null;
+  if (clean.includes(':IDX')) return `${clean.split(':')[0]}.JK`;
+  if (clean.includes(':')) return clean.split(':')[0];
+  if (assetClass === 'saham_idx') return `${clean}.JK`;
+  if (assetClass === 'emas' || assetClass === 'e_emas') return 'GC=F';
+  if (assetClass === 'saham_us' || assetClass === 'etf') return clean;
+  if (assetClass === 'valas') return `${clean}IDR=X`;
+  return clean;
+}
+
+async function fetchYahooFinanceMetrics(
+  ticker: string,
+  assetClass?: string
+): Promise<YahooMetrics | null> {
+  const yahooSymbol = toYahooSymbol(ticker, assetClass);
+  if (!yahooSymbol) return null;
+  if (assetClass === 'rdpu' || assetClass === 'rdpo' || assetClass === 'rdpt' || assetClass === 'sukuk') {
+    return null;
+  }
+
+  const cached = YAHOO_CACHE.get(yahooSymbol);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.metrics;
+  }
+
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+    yahooSymbol
+  )}?range=5y&interval=1mo&events=div`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'application/json',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      YAHOO_CACHE.set(yahooSymbol, { expiresAt: Date.now() + YAHOO_CACHE_TTL_MS, metrics: null });
+      return null;
+    }
+
+    const json = (await res.json()) as {
+      chart?: {
+        result?: Array<{
+          meta?: {
+            regularMarketPrice?: number;
+            chartPreviousClose?: number;
+            shortName?: string;
+            longName?: string;
+          };
+          timestamp?: number[];
+          indicators?: {
+            quote?: Array<{ close?: Array<number | null> }>;
+            adjclose?: Array<{ adjclose?: Array<number | null> }>;
+          };
+          events?: {
+            dividends?: Record<string, { amount?: number; date?: number }>;
+          };
+        }>;
+      };
+    };
+
+    const result = json.chart?.result?.[0];
+    if (!result) {
+      YAHOO_CACHE.set(yahooSymbol, { expiresAt: Date.now() + YAHOO_CACHE_TTL_MS, metrics: null });
+      return null;
+    }
+
+    const timestamps = result.timestamp ?? [];
+    const closes = result.indicators?.quote?.[0]?.close ?? [];
+    const price = result.meta?.regularMarketPrice;
+
+    let historicalCagr: number | undefined;
+    const validPoints: Array<{ ts: number; close: number }> = [];
+    for (let i = 0; i < Math.min(timestamps.length, closes.length); i++) {
+      const c = closes[i];
+      if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+        validPoints.push({ ts: timestamps[i], close: c });
+      }
+    }
+
+    if (validPoints.length >= 12) {
+      const first = validPoints[0];
+      const lastPrice =
+        typeof price === 'number' && price > 0 ? price : validPoints[validPoints.length - 1].close;
+      const lastTs = validPoints[validPoints.length - 1].ts;
+      const yearsSpan = Math.max(1, (lastTs - first.ts) / (365.25 * 86400));
+      const rawCagr = (Math.pow(lastPrice / first.close, 1 / yearsSpan) - 1) * 100;
+      if (Number.isFinite(rawCagr)) {
+        historicalCagr = Number(Math.max(-50, Math.min(80, rawCagr)).toFixed(2));
+      }
+    }
+
+    let dividendYield: number | undefined;
+    const divMap = result.events?.dividends;
+    if (divMap && typeof price === 'number' && price > 0) {
+      const oneYearAgoSec = Math.floor(Date.now() / 1000) - 366 * 86400;
+      let ttmDivSum = 0;
+      for (const entry of Object.values(divMap)) {
+        if (
+          entry &&
+          typeof entry.amount === 'number' &&
+          entry.amount > 0 &&
+          typeof entry.date === 'number' &&
+          entry.date >= oneYearAgoSec
+        ) {
+          ttmDivSum += entry.amount;
+        }
+      }
+      if (ttmDivSum > 0) {
+        dividendYield = Number(Math.min(30, (ttmDivSum / price) * 100).toFixed(2));
+      } else {
+        dividendYield = 0;
+      }
+    }
+
+    const metrics: YahooMetrics = {
+      dividendYield,
+      historicalCagr,
+      price: typeof price === 'number' ? price : undefined,
+      prevClose: result.meta?.chartPreviousClose ?? null,
+      name: result.meta?.longName ?? result.meta?.shortName,
+    };
+    YAHOO_CACHE.set(yahooSymbol, { expiresAt: Date.now() + YAHOO_CACHE_TTL_MS, metrics });
+    return metrics;
+  } catch {
+    YAHOO_CACHE.set(yahooSymbol, { expiresAt: Date.now() + YAHOO_CACHE_TTL_MS, metrics: null });
+    return null;
+  }
+}
+
 async function resolveGoogleFinanceQuote(
   ticker: string,
   assetClass?: string
@@ -386,11 +542,49 @@ async function resolveGoogleFinanceQuote(
   const candidates = buildSymbolCandidates(ticker, assetClass);
   if (candidates.length === 0) return null;
 
+  const yahooPromise = fetchYahooFinanceMetrics(ticker, assetClass);
+  let quote: GoogleFinanceQuote | null = null;
   for (const sym of candidates) {
     const q = await fetchSingleGoogleFinanceSymbol(sym);
-    if (q) return q;
+    if (q) {
+      quote = q;
+      break;
+    }
   }
-  return null;
+
+  const yahoo = await yahooPromise;
+  if (quote && yahoo) {
+    return {
+      ...quote,
+      dividendYield: yahoo.dividendYield ?? quote.dividendYield,
+      historicalCagr: yahoo.historicalCagr ?? quote.historicalCagr,
+    };
+  }
+  if (!quote && yahoo && typeof yahoo.price === 'number' && yahoo.price > 0) {
+    const clean = sanitizeTicker(ticker);
+    const prev = yahoo.prevClose ?? yahoo.price;
+    const change = yahoo.price - prev;
+    const changePct = prev > 0 ? (change / prev) * 100 : 0;
+    return {
+      ticker: clean,
+      googleSymbol: toYahooSymbol(clean, assetClass) ?? clean,
+      name: yahoo.name || clean,
+      exchange: assetClass === 'saham_idx' ? 'IDX' : 'US',
+      currency: assetClass === 'saham_idx' ? 'IDR' : 'USD',
+      price: yahoo.price,
+      change,
+      changePct,
+      prevClose: yahoo.prevClose ?? null,
+      dividendYield: yahoo.dividendYield,
+      historicalCagr: yahoo.historicalCagr,
+      source: 'Yahoo Finance',
+      sourceUrl: `https://finance.yahoo.com/quote/${encodeURIComponent(
+        toYahooSymbol(clean, assetClass) ?? clean
+      )}`,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+  return quote;
 }
 
 async function lookupPriceViaGeminiSearch(
@@ -559,9 +753,10 @@ async function startServer() {
 
     try {
       if (assetClass === 'emas' || assetClass === 'e_emas') {
-        const [goldUsdOz, usdIdr] = await Promise.all([
+        const [goldUsdOz, usdIdr, goldYahoo] = await Promise.all([
           fetchSingleGoogleFinanceSymbol('GCW00:COMEX'),
           fetchSingleGoogleFinanceSymbol('USD-IDR'),
+          fetchYahooFinanceMetrics('GC=F', 'emas'),
         ]);
         if (goldUsdOz && usdIdr) {
           const idrPerGram = Math.round((goldUsdOz.price / TROY_OUNCE_IN_GRAMS) * usdIdr.price);
@@ -577,6 +772,8 @@ async function startServer() {
               change: Math.round((goldUsdOz.change / TROY_OUNCE_IN_GRAMS) * usdIdr.price),
               changePct: goldUsdOz.changePct,
               prevClose: null,
+              dividendYield: 0,
+              historicalCagr: goldYahoo?.historicalCagr ?? 8.5,
               source: 'Google Finance',
               sourceUrl: 'https://www.google.com/finance/quote/GCW00:COMEX',
               fetchedAt: new Date().toISOString(),
@@ -620,9 +817,10 @@ async function startServer() {
     const items = Array.isArray(body?.items) ? body.items.slice(0, 30) : [];
 
     try {
-      const [usdIdrQuote, goldUsdQuote] = await Promise.all([
+      const [usdIdrQuote, goldUsdQuote, goldYahoo] = await Promise.all([
         fetchSingleGoogleFinanceSymbol('USD-IDR'),
         fetchSingleGoogleFinanceSymbol('GCW00:COMEX'),
+        fetchYahooFinanceMetrics('GC=F', 'emas'),
       ]);
 
       const usdIdrRate = usdIdrQuote?.price ?? null;
@@ -660,11 +858,23 @@ async function startServer() {
                 ),
                 changePct: goldUsdQuote.changePct,
                 prevClose: null,
+                dividendYield: 0,
+                historicalCagr: goldYahoo?.historicalCagr ?? 8.5,
                 source: 'Google Finance',
                 sourceUrl: 'https://www.google.com/finance/quote/GCW00:COMEX',
                 fetchedAt: goldUsdQuote.fetchedAt,
               };
             }
+            return;
+          }
+
+          if (
+            item.assetClass === 'rdpu' ||
+            item.assetClass === 'rdpo' ||
+            item.assetClass === 'rdpt' ||
+            item.assetClass === 'sukuk' ||
+            item.assetClass === 'valas'
+          ) {
             return;
           }
 

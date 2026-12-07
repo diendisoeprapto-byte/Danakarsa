@@ -2,12 +2,17 @@ import {
   AssetClass,
   AssetClassMeta,
   CurrencyCode,
+  DjpTaxRow,
+  DjpTaxSummary,
   FinanceAppState,
   InvestmentHolding,
   MarketAssumptions,
   ProjectionConfig,
   ProjectionSummary,
   ProjectionYearPoint,
+  SptAssetEntry,
+  TaxSettings,
+  TransactionRecord,
   WalletAccount,
 } from '../types/finance';
 
@@ -60,7 +65,7 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     id: 'rdpu',
     label: 'RDPU (Pasar Uang)',
     shortLabel: 'RDPU',
-    group: 'Reksa Dana',
+    group: 'Reksa Dana & Sukuk',
     defaultCagr: 5.2,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
@@ -71,7 +76,7 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     id: 'rdpo',
     label: 'RDPO (Obligasi/Proteksi)',
     shortLabel: 'RDPO',
-    group: 'Reksa Dana',
+    group: 'Reksa Dana & Sukuk',
     defaultCagr: 7.4,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
@@ -82,12 +87,23 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     id: 'rdpt',
     label: 'RDPT (Pendapatan Tetap)',
     shortLabel: 'RDPT',
-    group: 'Reksa Dana',
+    group: 'Reksa Dana & Sukuk',
     defaultCagr: 6.8,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
     color: '#7c3aed',
     description: 'Reksa Dana Pendapatan Tetap berbasis surat utang negara & korporasi',
+  },
+  {
+    id: 'sukuk',
+    label: 'Sukuk Negara / Korporasi',
+    shortLabel: 'Sukuk',
+    group: 'Reksa Dana & Sukuk',
+    defaultCagr: 6.4,
+    defaultUnitLabel: 'unit',
+    defaultCurrency: 'IDR',
+    color: '#0d9488',
+    description: 'Surat Berharga Syariah Negara (SR/ST) & Sukuk berkupon tetap bulanan',
   },
   {
     id: 'emas',
@@ -211,7 +227,61 @@ export function getWalletBalanceIDR(wallet: WalletAccount, market: MarketAssumpt
   );
 }
 
-export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssumptions) {
+export function txAmountToIDR(tx: TransactionRecord, market: MarketAssumptions): number {
+  return toIDR(
+    tx.amount,
+    tx.currency,
+    market.usdIdrRate,
+    market.sgdIdrRate ?? 11900,
+    market.sarIdrRate ?? 4250
+  );
+}
+
+export function isDividendOrYieldTransaction(tx: TransactionRecord): boolean {
+  if (tx.type !== 'income') return false;
+  if (tx.holdingId) return true;
+  const cat = (tx.category || '').toLowerCase();
+  return (
+    cat.includes('dividen') ||
+    cat.includes('bagi hasil') ||
+    cat.includes('kupon') ||
+    cat.includes('imbal hasil') ||
+    cat.includes('yield')
+  );
+}
+
+export function getHoldingRealizedDividendsIdr(
+  holding: InvestmentHolding,
+  transactions: TransactionRecord[],
+  market: MarketAssumptions
+): number {
+  let sum = 0;
+  for (const tx of transactions) {
+    if (!isDividendOrYieldTransaction(tx)) continue;
+    const matchesHolding =
+      tx.holdingId === holding.id ||
+      (tx.ticker && tx.ticker.toUpperCase() === holding.ticker.toUpperCase());
+    if (matchesHolding) {
+      sum += txAmountToIDR(tx, market);
+    }
+  }
+  return sum;
+}
+
+export function computeHoldingYears(holding: InvestmentHolding): number {
+  const startStr = holding.firstPurchasedAt || holding.updatedAt;
+  if (!startStr) return 0;
+  const startMs = Date.parse(startStr);
+  if (Number.isNaN(startMs)) return 0;
+  const diffDays = Math.max(0, (Date.now() - startMs) / (1000 * 60 * 60 * 24));
+  return diffDays / 365.25;
+}
+
+export function getHoldingMetrics(
+  holding: InvestmentHolding,
+  market: MarketAssumptions,
+  transactions: TransactionRecord[] = []
+) {
   const multiplier = holding.unitLabel === 'lot' ? 100 : 1;
   const effectiveUnits = holding.units * multiplier;
   const costBasisNative = effectiveUnits * holding.avgBuyPrice;
@@ -239,6 +309,28 @@ export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssu
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
   const estimatedAnnualIncomeIdr = marketValueIdr * (holding.dividendYield / 100);
+  const realizedDividendsIdr = getHoldingRealizedDividendsIdr(holding, transactions, market);
+
+  const holdingYears = computeHoldingYears(holding);
+  const isUnderOneYear = holdingYears < 1;
+  const historicalCagrPct =
+    holding.historicalCagr ??
+    holding.expectedCagr ??
+    ASSET_CLASS_MAP[holding.assetClass]?.defaultCagr ??
+    8.5;
+
+  const totalReturnWithDivRatio =
+    costBasisIdr > 0 ? (marketValueIdr + realizedDividendsIdr) / costBasisIdr : 1;
+
+  // Actual CAGR formula: ((MV + RealizedDiv) / CostBasis)^(1/n) - 1
+  const actualCagrPct =
+    !isUnderOneYear && costBasisIdr > 0 && totalReturnWithDivRatio > 0
+      ? (Math.pow(totalReturnWithDivRatio, 1 / holdingYears) - 1) * 100
+      : null;
+
+  // For < 1 year positions, compute simple total return % (with realized dividends)
+  const simpleTotalReturnPct =
+    costBasisIdr > 0 ? ((marketValueIdr + realizedDividendsIdr - costBasisIdr) / costBasisIdr) * 100 : 0;
 
   return {
     effectiveUnits,
@@ -249,6 +341,12 @@ export function getHoldingMetrics(holding: InvestmentHolding, market: MarketAssu
     gainIdr,
     gainPct,
     estimatedAnnualIncomeIdr,
+    realizedDividendsIdr,
+    holdingYears,
+    isUnderOneYear,
+    actualCagrPct,
+    simpleTotalReturnPct,
+    historicalCagrPct,
   };
 }
 
@@ -264,7 +362,11 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
   let totalInvestmentCostIdr = 0;
   let totalInvestmentValueIdr = 0;
   let totalAnnualYieldIdr = 0;
+  let totalRealizedDividendsIdr = 0;
   let weightedCagrNumerator = 0;
+  let weightedActualCagrNumerator = 0;
+  let weightedActualCagrDenominator = 0;
+  let weightedHistoricalCagrNumerator = 0;
 
   const byAssetClass: Record<AssetClass, { valueIdr: number; costIdr: number; count: number }> = {
     saham_idx: { valueIdr: 0, costIdr: 0, count: 0 },
@@ -274,16 +376,23 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
     rdpu: { valueIdr: 0, costIdr: 0, count: 0 },
     rdpo: { valueIdr: 0, costIdr: 0, count: 0 },
     rdpt: { valueIdr: 0, costIdr: 0, count: 0 },
+    sukuk: { valueIdr: 0, costIdr: 0, count: 0 },
     emas: { valueIdr: 0, costIdr: 0, count: 0 },
     e_emas: { valueIdr: 0, costIdr: 0, count: 0 },
   };
 
   for (const holding of state.holdings) {
-    const m = getHoldingMetrics(holding, state.market);
+    const m = getHoldingMetrics(holding, state.market, state.transactions);
     totalInvestmentCostIdr += m.costBasisIdr;
     totalInvestmentValueIdr += m.marketValueIdr;
     totalAnnualYieldIdr += m.estimatedAnnualIncomeIdr;
+    totalRealizedDividendsIdr += m.realizedDividendsIdr;
     weightedCagrNumerator += m.marketValueIdr * holding.expectedCagr;
+    weightedHistoricalCagrNumerator += m.marketValueIdr * m.historicalCagrPct;
+    const effectiveCagrForItem = m.actualCagrPct ?? m.historicalCagrPct;
+    weightedActualCagrNumerator += m.marketValueIdr * effectiveCagrForItem;
+    weightedActualCagrDenominator += m.marketValueIdr;
+
     byAssetClass[holding.assetClass].valueIdr += m.marketValueIdr;
     byAssetClass[holding.assetClass].costIdr += m.costBasisIdr;
     byAssetClass[holding.assetClass].count += 1;
@@ -295,6 +404,14 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
     totalInvestmentCostIdr > 0 ? (totalUnrealizedGainIdr / totalInvestmentCostIdr) * 100 : 0;
   const portfolioWeightedCagr =
     totalInvestmentValueIdr > 0 ? weightedCagrNumerator / totalInvestmentValueIdr : 9.0;
+  const portfolioActualCagr =
+    weightedActualCagrDenominator > 0
+      ? weightedActualCagrNumerator / weightedActualCagrDenominator
+      : 9.0;
+  const portfolioHistoricalCagr =
+    totalInvestmentValueIdr > 0 ? weightedHistoricalCagrNumerator / totalInvestmentValueIdr : 9.0;
+  const portfolioWeightedDividendYieldPct =
+    totalInvestmentValueIdr > 0 ? (totalAnnualYieldIdr / totalInvestmentValueIdr) * 100 : 0;
 
   // Monthly cashflow scoped to the latest active income/expense month when available
   const cashflowMonths = state.transactions
@@ -309,14 +426,14 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
   const monthlyIncomeIdr = hasSavingsData
     ? state.transactions
         .filter((t) => t.type === 'income' && t.date.startsWith(activeCashflowMonth))
-        .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0)
+        .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0)
     : 0;
   const monthlyExpenseIdr = state.transactions
     .filter((t) => t.type === 'expense' && t.date.startsWith(activeCashflowMonth))
-    .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0);
+    .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
   const monthlyInvestedIdr = state.transactions
     .filter((t) => t.type === 'buy_investment' && t.date.startsWith(activeCashflowMonth))
-    .reduce((sum, t) => sum + toIDR(t.amount, t.currency, state.market.usdIdrRate), 0);
+    .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
 
   return {
     totalCashIdr,
@@ -327,7 +444,11 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
     totalUnrealizedGainIdr,
     totalUnrealizedGainPct,
     totalAnnualYieldIdr,
+    totalRealizedDividendsIdr,
     portfolioWeightedCagr,
+    portfolioActualCagr,
+    portfolioHistoricalCagr,
+    portfolioWeightedDividendYieldPct,
     byAssetClass,
     hasSavingsData,
     activeCashflowMonth,
@@ -420,22 +541,18 @@ export function calculateExpenseSummary(state: FinanceAppState, monthKey: string
     (t) => t.type === 'buy_investment' && matchesPeriod(t.date)
   );
 
-  const rate = state.market.usdIdrRate;
   const totalCashIdr = state.wallets.reduce(
     (sum, w) => sum + getWalletBalanceIDR(w, state.market),
     0
   );
   const hasSavingsData = state.wallets.length > 0 && totalCashIdr > 0;
 
-  const totalExpenseIdr = expenses.reduce(
-    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
-    0
-  );
+  const totalExpenseIdr = expenses.reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
   const totalIncomeIdr = hasSavingsData
-    ? incomes.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0)
+    ? incomes.reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0)
     : 0;
   const totalInvestedIdr = investments.reduce(
-    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    (sum, t) => sum + txAmountToIDR(t, state.market),
     0
   );
 
@@ -463,7 +580,7 @@ export function calculateExpenseSummary(state: FinanceAppState, monthKey: string
   const walletMap = new Map<string, { totalIdr: number; count: number }>();
 
   for (const tx of expenses) {
-    const idr = toIDR(tx.amount, tx.currency, rate);
+    const idr = txAmountToIDR(tx, state.market);
     const cat = tx.category.trim() || 'Lainnya';
     const lowerCat = cat.toLowerCase();
     if (
@@ -549,7 +666,6 @@ export function calculateIncomeSummary(state: FinanceAppState, monthKey: string 
 
   const totals = calculatePortfolioTotals(state);
   const hasSavingsData = totals.hasSavingsData;
-  const rate = state.market.usdIdrRate;
 
   const rawIncomes = state.transactions
     .filter((t) => t.type === 'income' && matchesPeriod(t.date))
@@ -566,14 +682,14 @@ export function calculateIncomeSummary(state: FinanceAppState, monthKey: string 
     (t) => t.type === 'sell_investment' && matchesPeriod(t.date)
   );
 
-  const totalIncomeIdr = incomes.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0);
-  const totalExpenseIdr = expenses.reduce((sum, t) => sum + toIDR(t.amount, t.currency, rate), 0);
+  const totalIncomeIdr = incomes.reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
+  const totalExpenseIdr = expenses.reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
   const totalInvestedIdr = investments.reduce(
-    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    (sum, t) => sum + txAmountToIDR(t, state.market),
     0
   );
   const totalRealizedSellIdr = sales.reduce(
-    (sum, t) => sum + toIDR(t.amount, t.currency, rate),
+    (sum, t) => sum + txAmountToIDR(t, state.market),
     0
   );
 
@@ -604,7 +720,7 @@ export function calculateIncomeSummary(state: FinanceAppState, monthKey: string 
   const walletMap = new Map<string, { totalIdr: number; count: number }>();
 
   for (const tx of incomes) {
-    const idr = toIDR(tx.amount, tx.currency, rate);
+    const idr = txAmountToIDR(tx, state.market);
     const cat = tx.category.trim() || 'Lainnya';
 
     const prevCat = categoryMap.get(cat) ?? { totalIdr: 0, count: 0 };
@@ -658,13 +774,14 @@ export function calculateIncomeSummary(state: FinanceAppState, monthKey: string 
 }
 
 const DEFAULT_CUSTOM_ALLOCATION_TEMPLATE: Record<AssetClass, number> = {
-  saham_idx: 25,
-  saham_us: 20,
+  saham_idx: 22,
+  saham_us: 18,
   valas: 5,
   etf: 20,
   rdpu: 10,
   rdpo: 5,
   rdpt: 5,
+  sukuk: 5,
   emas: 5,
   e_emas: 5,
 };
@@ -700,12 +817,15 @@ export function buildHoldingsAllocationSnapshot(state: FinanceAppState) {
     if (val > 0 && classHoldings.length > 0) {
       let weightedCagrSum = 0;
       for (const h of classHoldings) {
-        weightedCagrSum += getHoldingMetrics(h, state.market).marketValueIdr * h.expectedCagr;
+        const m = getHoldingMetrics(h, state.market, state.transactions);
+        const itemCagr = h.historicalCagr ?? h.expectedCagr;
+        weightedCagrSum += m.marketValueIdr * itemCagr;
       }
       assetClassCagr[ac.id] = Number((weightedCagrSum / val).toFixed(1));
     } else if (classHoldings.length > 0) {
       const avg =
-        classHoldings.reduce((sum, h) => sum + h.expectedCagr, 0) / classHoldings.length;
+        classHoldings.reduce((sum, h) => sum + (h.historicalCagr ?? h.expectedCagr), 0) /
+        classHoldings.length;
       assetClassCagr[ac.id] = Number(avg.toFixed(1));
     } else {
       assetClassCagr[ac.id] = ac.defaultCagr;
@@ -781,7 +901,9 @@ export function calculateMultiDecadeProjection(
     : config.customInitialCapitalIdr;
 
   const weightedCagrPct = computeWeightedCagrFromConfig(state, config);
-  const effectiveNetCagrPct = Math.max(-5, weightedCagrPct - config.feeAndTaxDragPct);
+  const portfolioDividendYieldPct = totals.portfolioWeightedDividendYieldPct;
+  const dripBonusPct = (config.dripEnabled ?? true) ? portfolioDividendYieldPct : 0;
+  const effectiveNetCagrPct = Math.max(-5, weightedCagrPct + dripBonusPct - config.feeAndTaxDragPct);
 
   const conservativeAnnualPct = Math.max(0.5, effectiveNetCagrPct - 2.5);
   const optimisticAnnualPct = effectiveNetCagrPct + 2.5;
@@ -863,6 +985,7 @@ export function calculateMultiDecadeProjection(
     points,
     initialCapital,
     weightedCagrPct,
+    portfolioDividendYieldPct,
     effectiveNetCagrPct,
     finalNominalBase: last.nominalBase,
     finalRealBase: last.realBase,
@@ -873,5 +996,320 @@ export function calculateMultiDecadeProjection(
     multiplierOnPrincipal: last.totalPrincipal > 0 ? last.nominalBase / last.totalPrincipal : 1,
     fireTargetToday,
     fireYearReached,
+  };
+}
+
+function getSptAssetCategoryLabel(assetClass: AssetClass): string {
+  switch (assetClass) {
+    case 'saham_idx':
+    case 'saham_us':
+    case 'etf':
+      return '031 - Saham / ETF';
+    case 'rdpu':
+    case 'rdpo':
+    case 'rdpt':
+      return '036 - Reksa Dana';
+    case 'sukuk':
+      return '034 - Obligasi / Sukuk';
+    case 'emas':
+    case 'e_emas':
+      return '051 - Logam Mulia';
+    case 'valas':
+      return '012 - Tabungan / Valas';
+  }
+}
+
+export function calculateDjpTaxSummary(
+  state: FinanceAppState,
+  overrideSettings?: Partial<TaxSettings>
+): DjpTaxSummary {
+  const settings: TaxSettings = {
+    taxYear: state.taxSettings?.taxYear ?? new Date().getFullYear(),
+    sahamIdDividendReinvested: state.taxSettings?.sahamIdDividendReinvested ?? true,
+    pph17RatePct: state.taxSettings?.pph17RatePct ?? 15,
+    usWithholdingCreditIdr: state.taxSettings?.usWithholdingCreditIdr ?? 0,
+    goldHasNpwp: state.taxSettings?.goldHasNpwp ?? true,
+    ...overrideSettings,
+  };
+
+  const yearPrefix = String(settings.taxYear);
+  const yearTxs = state.transactions.filter((t) => t.date.startsWith(yearPrefix));
+  const totals = calculatePortfolioTotals(state);
+
+  const resolveTxAssetClass = (tx: TransactionRecord): AssetClass | undefined => {
+    if (tx.assetClass && ASSET_CLASS_MAP[tx.assetClass]) return tx.assetClass;
+    if (tx.holdingId) {
+      const found = state.holdings.find((h) => h.id === tx.holdingId);
+      if (found) return found.assetClass;
+    }
+    if (tx.ticker) {
+      const found = state.holdings.find(
+        (h) => h.ticker.toUpperCase() === tx.ticker?.toUpperCase()
+      );
+      if (found) return found.assetClass;
+    }
+    const cat = (tx.category || '').toLowerCase();
+    if (cat.includes('sukuk')) return 'sukuk';
+    if (cat.includes('saham us') || cat.includes('us')) return 'saham_us';
+    if (cat.includes('etf')) return 'etf';
+    if (cat.includes('saham')) return 'saham_idx';
+    if (cat.includes('valas') || cat.includes('deposito')) return 'valas';
+    return undefined;
+  };
+
+  const salesByClass: Record<AssetClass, number> = {
+    saham_idx: 0,
+    saham_us: 0,
+    etf: 0,
+    rdpu: 0,
+    rdpo: 0,
+    rdpt: 0,
+    sukuk: 0,
+    emas: 0,
+    e_emas: 0,
+    valas: 0,
+  };
+  const buysByClass: Record<AssetClass, number> = { ...salesByClass };
+  const realizedGainByClass: Record<AssetClass, number> = { ...salesByClass };
+  const divByClass: Record<AssetClass, number> = { ...salesByClass };
+  const goldSellOver10MByClass: Record<'emas' | 'e_emas', number> = { emas: 0, e_emas: 0 };
+
+  for (const tx of yearTxs) {
+    const ac = resolveTxAssetClass(tx);
+    if (!ac) continue;
+    const idr = txAmountToIDR(tx, state.market);
+
+    if (tx.type === 'sell_investment') {
+      salesByClass[ac] += idr;
+      if (typeof tx.realizedGainIdr === 'number' && Number.isFinite(tx.realizedGainIdr)) {
+        realizedGainByClass[ac] += Math.max(0, tx.realizedGainIdr);
+      } else if ((ac === 'saham_us' || ac === 'etf') && tx.holdingId && tx.units && tx.unitPrice) {
+        const h = state.holdings.find((item) => item.id === tx.holdingId);
+        if (h) {
+          const mult = h.unitLabel === 'lot' ? 100 : 1;
+          const nativeGain = (tx.unitPrice - h.avgBuyPrice) * tx.units * mult;
+          realizedGainByClass[ac] += Math.max(
+            0,
+            toIDR(
+              nativeGain,
+              tx.currency,
+              state.market.usdIdrRate,
+              state.market.sgdIdrRate ?? 11900,
+              state.market.sarIdrRate ?? 4250
+            )
+          );
+        }
+      }
+      if ((ac === 'emas' || ac === 'e_emas') && idr > 10_000_000) {
+        goldSellOver10MByClass[ac] += idr;
+      }
+    } else if (tx.type === 'buy_investment') {
+      buysByClass[ac] += idr;
+    } else if (isDividendOrYieldTransaction(tx)) {
+      divByClass[ac] += idr;
+    }
+  }
+
+  // Foreign tax credit PPh Ps 24 distributed proportionally across US Stock & ETF income
+  const usTotalIncomeIdr =
+    realizedGainByClass.saham_us +
+    divByClass.saham_us +
+    realizedGainByClass.etf +
+    divByClass.etf;
+  const pph17Rate = settings.pph17RatePct / 100;
+  const usGrossTaxTotal = usTotalIncomeIdr * pph17Rate;
+  const usCreditApplied = Math.min(usGrossTaxTotal, Math.max(0, settings.usWithholdingCreditIdr));
+
+  const rows: DjpTaxRow[] = ASSET_CLASS_LIST.map((meta) => {
+    const ac = meta.id;
+    const sales = salesByClass[ac];
+    const gain = realizedGainByClass[ac];
+    const div = divByClass[ac];
+
+    if (ac === 'saham_idx') {
+      const sellFinalTax = sales * 0.001; // 0.1% PPh Final bruto
+      const divTax = settings.sahamIdDividendReinvested ? 0 : div * 0.1;
+      return {
+        assetClass: ac,
+        label: meta.shortLabel,
+        taxRuleSummary: settings.sahamIdDividendReinvested
+          ? '0,1% PPh Final Jual · Dividen 0% (Reinvestasi ≥3 thn)'
+          : '0,1% PPh Final Jual · Dividen 10% PPh Final',
+        realizedSalesIdr: sales,
+        realizedGainIdr: gain,
+        realizedDividendOrCouponIdr: div,
+        withheldFinalTaxIdr: sellFinalTax,
+        selfPaidTaxIdr: divTax,
+        totalTaxIdr: sellFinalTax + divTax,
+        isTaxExempt: false,
+        statusNote:
+          sellFinalTax > 0 && divTax > 0
+            ? 'PPh jual dipotong sekuritas; dividen setor mandiri'
+            : sellFinalTax > 0
+              ? 'Sudah dipotong final oleh sekuritas'
+              : settings.sahamIdDividendReinvested
+                ? 'Dividen bebas PPh Final (UU HPP)'
+                : 'Belum ada transaksi jual/dividen',
+      };
+    }
+
+    if (ac === 'saham_us' || ac === 'etf') {
+      const taxableBase = gain + div;
+      const grossTax = taxableBase * pph17Rate;
+      const share = usTotalIncomeIdr > 0 ? taxableBase / usTotalIncomeIdr : 0;
+      const netTax = Math.max(0, grossTax - usCreditApplied * share);
+      return {
+        assetClass: ac,
+        label: meta.shortLabel,
+        taxRuleSummary: `PPh Ps. 17 (${settings.pph17RatePct}%) atas gain terealisasi + dividen - kredit Ps. 24`,
+        realizedSalesIdr: sales,
+        realizedGainIdr: gain,
+        realizedDividendOrCouponIdr: div,
+        withheldFinalTaxIdr: 0,
+        selfPaidTaxIdr: netTax,
+        totalTaxIdr: netTax,
+        isTaxExempt: false,
+        statusNote:
+          netTax > 0
+            ? 'Setor mandiri di SPT Tahunan (Unrealized = Rp 0)'
+            : 'Belum terutang pajak (belum ada gain/dividen terealisasi)',
+      };
+    }
+
+    if (ac === 'rdpu' || ac === 'rdpt' || ac === 'rdpo') {
+      return {
+        assetClass: ac,
+        label: meta.shortLabel,
+        taxRuleSummary: 'Bukan Objek Pajak (UU PPh Ps. 4 ayat 3)',
+        realizedSalesIdr: sales,
+        realizedGainIdr: gain,
+        realizedDividendOrCouponIdr: div,
+        withheldFinalTaxIdr: 0,
+        selfPaidTaxIdr: 0,
+        totalTaxIdr: 0,
+        isTaxExempt: true,
+        statusNote: 'Bebas Pajak · Lapor di Daftar Harta SPT',
+      };
+    }
+
+    if (ac === 'sukuk') {
+      const finalTax = div * 0.1; // 10% PPh Final kupon SBN/Sukuk
+      return {
+        assetClass: ac,
+        label: meta.shortLabel,
+        taxRuleSummary: '10% PPh Final atas kupon / imbal hasil',
+        realizedSalesIdr: sales,
+        realizedGainIdr: gain,
+        realizedDividendOrCouponIdr: div,
+        withheldFinalTaxIdr: finalTax,
+        selfPaidTaxIdr: 0,
+        totalTaxIdr: finalTax,
+        isTaxExempt: false,
+        statusNote:
+          finalTax > 0
+            ? 'Sudah dipotong final oleh kustodian/bank'
+            : 'Otomatis dipotong 10% saat kupon cair',
+      };
+    }
+
+    if (ac === 'emas' || ac === 'e_emas') {
+      const buyRate = settings.goldHasNpwp ? 0.0025 : 0.005;
+      const sellRate = settings.goldHasNpwp ? 0.015 : 0.03;
+      const buyTax = buysByClass[ac] * buyRate;
+      const sellTax = goldSellOver10MByClass[ac] * sellRate;
+      const totalGoldTax = buyTax + sellTax;
+      return {
+        assetClass: ac,
+        label: meta.shortLabel,
+        taxRuleSummary: settings.goldHasNpwp
+          ? 'PPh Ps. 22: 0,25% beli · 1,5% jual > Rp 10 Jt (NPWP)'
+          : 'PPh Ps. 22: 0,5% beli · 3% jual > Rp 10 Jt (Non-NPWP)',
+        realizedSalesIdr: sales,
+        realizedGainIdr: gain,
+        realizedDividendOrCouponIdr: 0,
+        withheldFinalTaxIdr: totalGoldTax,
+        selfPaidTaxIdr: 0,
+        totalTaxIdr: totalGoldTax,
+        isTaxExempt: false,
+        statusNote:
+          totalGoldTax > 0
+            ? 'Sudah dipungut bukti potong Antam/BSI'
+            : 'Unrealized gain Rp 0 (belum dijual)',
+      };
+    }
+
+    // valas
+    const valasInterestTax = div * 0.2; // 20% PPh Final bunga deposito valas
+    return {
+      assetClass: ac,
+      label: meta.shortLabel,
+      taxRuleSummary: 'Selisih kurs Rp 0 · Bunga deposito valas 20% PPh Final',
+      realizedSalesIdr: sales,
+      realizedGainIdr: 0,
+      realizedDividendOrCouponIdr: div,
+      withheldFinalTaxIdr: valasInterestTax,
+      selfPaidTaxIdr: 0,
+      totalTaxIdr: valasInterestTax,
+      isTaxExempt: valasInterestTax === 0,
+      statusNote:
+        valasInterestTax > 0
+          ? 'PPh Final 20% dipotong otomatis oleh bank'
+          : 'Apresiasi kurs bukan objek pajak',
+    };
+  });
+
+  const totalWithheldFinalIdr = rows.reduce((s, r) => s + r.withheldFinalTaxIdr, 0);
+  const totalSelfPaidSptIdr = rows.reduce((s, r) => s + r.selfPaidTaxIdr, 0);
+  const totalEstimatedTaxIdr = totalWithheldFinalIdr + totalSelfPaidSptIdr;
+
+  const sptAssets: SptAssetEntry[] = [
+    ...state.holdings.map((h) => {
+      const m = getHoldingMetrics(h, state.market, state.transactions);
+      return {
+        id: h.id,
+        code: h.ticker,
+        name: h.name,
+        sptCategory: getSptAssetCategoryLabel(h.assetClass),
+        costBasisIdr: m.costBasisIdr,
+        yearEndMarketValueIdr: m.marketValueIdr,
+      };
+    }),
+    ...state.wallets
+      .filter((w) => w.balance > 0)
+      .map((w) => {
+        const val = getWalletBalanceIDR(w, state.market);
+        return {
+          id: w.id,
+          code: w.currency,
+          name: `${w.name} (${w.institution})`,
+          sptCategory: '012 - Kas & Tabungan',
+          costBasisIdr: val,
+          yearEndMarketValueIdr: val,
+        };
+      }),
+  ];
+
+  const totalSptCostBasisIdr = sptAssets.reduce((s, a) => s + a.costBasisIdr, 0);
+  const totalSptMarketValueIdr = sptAssets.reduce((s, a) => s + a.yearEndMarketValueIdr, 0);
+
+  // Zakat Maal 2,5% calculation (Nisab = 85 gram emas)
+  const goldRefPrice =
+    state.market.goldAntamBuybackPriceIdr || state.market.goldPricePerGramIdr || 1540000;
+  const zakatMaalNisabIdr = 85 * goldRefPrice;
+  const zakatMaalEligible = totals.totalNetWorthIdr >= zakatMaalNisabIdr;
+  const zakatMaalAmountIdr = zakatMaalEligible ? totals.totalNetWorthIdr * 0.025 : 0;
+
+  return {
+    taxYear: settings.taxYear,
+    totalEstimatedTaxIdr,
+    totalWithheldFinalIdr,
+    totalSelfPaidSptIdr,
+    rows,
+    sptAssets,
+    totalSptCostBasisIdr,
+    totalSptMarketValueIdr,
+    zakatMaalNisabIdr,
+    zakatMaalEligible,
+    zakatMaalAmountIdr,
   };
 }

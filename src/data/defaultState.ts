@@ -1,4 +1,5 @@
 import { FinanceAppState } from '../types/finance';
+import { getCachedForexRates } from '../services/forexClient';
 
 export const STORAGE_KEY = 'danakarsa_finance_state_v1';
 
@@ -12,6 +13,8 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     eGoldBsiBuybackPriceIdr: 1535000,
     eGoldBsiRetailPriceIdr: 1580000,
     goldPricePerGramIdr: 1585000,
+    fxSource: 'open.er-api.com (Utama)',
+    fxSyncedAt: '2026-12-07T00:00:00.000Z',
   },
   wallets: [
     {
@@ -76,7 +79,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 8950,
       currentPrice: 10150,
       expectedCagr: 11.5,
+      historicalCagr: 12.4,
       dividendYield: 2.8,
+      firstPurchasedAt: '2024-03-15',
       updatedAt: '2026-12-01',
     },
     {
@@ -90,7 +95,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 4450,
       currentPrice: 4720,
       expectedCagr: 10.5,
+      historicalCagr: 9.8,
       dividendYield: 5.8,
+      firstPurchasedAt: '2024-06-10',
       updatedAt: '2026-12-01',
     },
     {
@@ -104,7 +111,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 192.5,
       currentPrice: 234.0,
       expectedCagr: 12.0,
+      historicalCagr: 18.5,
       dividendYield: 0.5,
+      firstPurchasedAt: '2024-01-20',
       updatedAt: '2026-12-01',
     },
     {
@@ -118,7 +127,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 465.0,
       currentPrice: 542.0,
       expectedCagr: 10.2,
+      historicalCagr: 13.4,
       dividendYield: 1.3,
+      firstPurchasedAt: '2023-11-05',
       updatedAt: '2026-12-01',
     },
     {
@@ -132,7 +143,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 15800,
       currentPrice: 16000,
       expectedCagr: 3.5,
+      historicalCagr: 3.2,
       dividendYield: 1.0,
+      firstPurchasedAt: '2025-02-01',
       updatedAt: '2026-12-01',
     },
     {
@@ -146,7 +159,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 11700,
       currentPrice: 11900,
       expectedCagr: 3.2,
+      historicalCagr: 3.1,
       dividendYield: 0.8,
+      firstPurchasedAt: '2025-04-12',
       updatedAt: '2026-12-01',
     },
     {
@@ -160,7 +175,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 1780,
       currentPrice: 1895,
       expectedCagr: 5.3,
-      dividendYield: 0,
+      historicalCagr: 5.1,
+      dividendYield: 4.85,
+      firstPurchasedAt: '2024-09-01',
       updatedAt: '2026-12-01',
     },
     {
@@ -174,7 +191,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 1520,
       currentPrice: 1645,
       expectedCagr: 7.4,
-      dividendYield: 0,
+      historicalCagr: 7.2,
+      dividendYield: 6.5,
+      firstPurchasedAt: '2024-08-01',
       updatedAt: '2026-12-01',
     },
     {
@@ -188,7 +207,26 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       avgBuyPrice: 2150,
       currentPrice: 2310,
       expectedCagr: 6.9,
-      dividendYield: 0,
+      historicalCagr: 6.8,
+      dividendYield: 6.75,
+      firstPurchasedAt: '2024-05-15',
+      updatedAt: '2026-12-01',
+    },
+    {
+      id: 'h-sukuk',
+      ticker: 'SR019',
+      name: 'Sukuk Ritel Negara SR019',
+      assetClass: 'sukuk',
+      currency: 'IDR',
+      units: 20,
+      unitLabel: 'unit',
+      avgBuyPrice: 1000000,
+      currentPrice: 1000000,
+      expectedCagr: 6.4,
+      historicalCagr: 6.4,
+      dividendYield: 6.4,
+      couponRate: 6.4,
+      firstPurchasedAt: '2024-01-10',
       updatedAt: '2026-12-01',
     },
     {
@@ -200,23 +238,27 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       units: 25,
       unitLabel: 'gram',
       avgBuyPrice: 1290000,
-      currentPrice: 1585000,
+      currentPrice: 1540000,
       expectedCagr: 8.2,
+      historicalCagr: 9.1,
       dividendYield: 0,
+      firstPurchasedAt: '2023-10-01',
       updatedAt: '2026-12-01',
     },
     {
       id: 'h-eemas',
       ticker: 'E-EMAS',
-      name: 'Tabungan e-Emas Digital',
+      name: 'Tabungan e-Emas Digital BSI',
       assetClass: 'e_emas',
       currency: 'IDR',
       units: 14.75,
       unitLabel: 'gram',
       avgBuyPrice: 1365000,
-      currentPrice: 1585000,
+      currentPrice: 1535000,
       expectedCagr: 8.0,
+      historicalCagr: 8.9,
       dividendYield: 0,
+      firstPurchasedAt: '2024-07-01',
       updatedAt: '2026-12-01',
     },
   ],
@@ -298,6 +340,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     monthlyExpenseBaseIdr: 10000000,
     safeWithdrawalRatePct: 4.0,
     simulationMode: 'portfolio',
+    dripEnabled: true,
     assetClassCagr: {
       saham_idx: 11.5,
       saham_us: 12.0,
@@ -306,30 +349,60 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       rdpu: 5.3,
       rdpo: 7.4,
       rdpt: 6.9,
+      sukuk: 6.4,
       emas: 8.2,
       e_emas: 8.0,
     },
     customAllocationPct: {
-      saham_idx: 25,
-      saham_us: 20,
+      saham_idx: 22,
+      saham_us: 18,
       valas: 5,
       etf: 20,
       rdpu: 10,
       rdpo: 5,
       rdpt: 5,
+      sukuk: 5,
       emas: 5,
       e_emas: 5,
     },
+  },
+  taxSettings: {
+    taxYear: new Date().getFullYear(),
+    sahamIdDividendReinvested: true,
+    pph17RatePct: 15,
+    usWithholdingCreditIdr: 0,
+    goldHasNpwp: true,
   },
 };
 
 export function loadFinanceState(): FinanceAppState {
   try {
+    const cachedFx = getCachedForexRates();
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_FINANCE_STATE;
+    if (!raw) {
+      return {
+        ...DEFAULT_FINANCE_STATE,
+        market: {
+          ...DEFAULT_FINANCE_STATE.market,
+          usdIdrRate: cachedFx.usdIdrRate,
+          sgdIdrRate: cachedFx.sgdIdrRate,
+          sarIdrRate: cachedFx.sarIdrRate,
+          fxSource: cachedFx.sourceLabel,
+          fxSyncedAt: cachedFx.fetchedAt,
+        },
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<FinanceAppState>;
     return {
-      market: { ...DEFAULT_FINANCE_STATE.market, ...(parsed.market ?? {}) },
+      market: {
+        ...DEFAULT_FINANCE_STATE.market,
+        usdIdrRate: cachedFx.usdIdrRate,
+        sgdIdrRate: cachedFx.sgdIdrRate,
+        sarIdrRate: cachedFx.sarIdrRate,
+        fxSource: cachedFx.sourceLabel,
+        fxSyncedAt: cachedFx.fetchedAt,
+        ...(parsed.market ?? {}),
+      },
       wallets: Array.isArray(parsed.wallets)
         ? parsed.wallets.filter(
             (w) =>
@@ -347,6 +420,7 @@ export function loadFinanceState(): FinanceAppState {
       projection: {
         ...DEFAULT_FINANCE_STATE.projection,
         ...(parsed.projection ?? {}),
+        dripEnabled: parsed.projection?.dripEnabled ?? true,
         assetClassCagr: {
           ...DEFAULT_FINANCE_STATE.projection.assetClassCagr,
           ...(parsed.projection?.assetClassCagr ?? {}),
@@ -355,6 +429,14 @@ export function loadFinanceState(): FinanceAppState {
           ...DEFAULT_FINANCE_STATE.projection.customAllocationPct,
           ...(parsed.projection?.customAllocationPct ?? {}),
         },
+      },
+      taxSettings: {
+        taxYear: new Date().getFullYear(),
+        sahamIdDividendReinvested: true,
+        pph17RatePct: 15,
+        usWithholdingCreditIdr: 0,
+        goldHasNpwp: true,
+        ...(parsed.taxSettings ?? {}),
       },
     };
   } catch {

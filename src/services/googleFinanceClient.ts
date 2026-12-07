@@ -10,6 +10,8 @@ export interface LiveQuoteResult {
   change: number;
   changePct: number;
   prevClose: number | null;
+  dividendYield?: number;
+  historicalCagr?: number;
   source: string;
   sourceUrl: string;
   fetchedAt: string;
@@ -37,6 +39,44 @@ export interface AuthSessionResponse {
   user?: { username: string };
   setupRequired?: boolean;
   error?: string;
+}
+
+const MARKET_METRICS_CACHE_KEY = 'sarah_market_metrics_cache_v1';
+
+export interface CachedAssetMetrics {
+  price: number;
+  dividendYield?: number;
+  historicalCagr?: number;
+  fetchedAt: string;
+}
+
+export function saveCachedAssetMetrics(quotes: Record<string, LiveQuoteResult>): void {
+  try {
+    const existing = getCachedAssetMetricsMap();
+    for (const q of Object.values(quotes)) {
+      if (q && q.ticker) {
+        existing[q.ticker.toUpperCase()] = {
+          price: q.price,
+          dividendYield: q.dividendYield,
+          historicalCagr: q.historicalCagr,
+          fetchedAt: q.fetchedAt,
+        };
+      }
+    }
+    localStorage.setItem(MARKET_METRICS_CACHE_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getCachedAssetMetricsMap(): Record<string, CachedAssetMetrics> {
+  try {
+    const raw = localStorage.getItem(MARKET_METRICS_CACHE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, CachedAssetMetrics>;
+  } catch {
+    return {};
+  }
 }
 
 export async function getAuthStatus(): Promise<AuthStatusResponse> {
@@ -110,6 +150,7 @@ export async function fetchSingleGoogleQuote(
   if (!res.ok || !data.ok || !data.quote) {
     throw new Error(data.error || 'Gagal mengambil harga real-time dari Google Finance.');
   }
+  saveCachedAssetMetrics({ [data.quote.ticker]: data.quote });
   return data.quote;
 }
 
@@ -137,6 +178,9 @@ export async function fetchBatchGoogleQuotes(
   const data = (await res.json()) as BatchQuotesResponse;
   if (!res.ok || !data.ok) {
     throw new Error(data.error || 'Gagal menyinkronkan harga portofolio.');
+  }
+  if (data.quotes) {
+    saveCachedAssetMetrics(data.quotes);
   }
   return data;
 }

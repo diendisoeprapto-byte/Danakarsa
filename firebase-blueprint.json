@@ -65,7 +65,11 @@
         },
         "projection": {
           "type": "object",
-          "description": "5 to 50 year compounding, inflation, SWR, and asset class CAGR settings."
+          "description": "5 to 50 year compounding, inflation, SWR, DRIP, and asset class CAGR settings."
+        },
+        "taxSettings": {
+          "type": "object",
+          "description": "DJP annual investment tax estimation settings (taxYear, PPh 17 bracket, NPWP, dividend reinvestment)."
         },
         "createdAt": {
           "type": "string",
@@ -105,7 +109,7 @@
         },
         "currency": {
           "type": "string",
-          "enum": ["IDR", "USD"],
+          "enum": ["IDR", "USD", "SGD", "SAR"],
           "description": "Account currency."
         },
         "balance": {
@@ -156,12 +160,12 @@
         },
         "assetClass": {
           "type": "string",
-          "enum": ["saham_idx", "saham_us", "saham", "etf", "rdpu", "rdpo", "rdpt", "emas", "e_emas"],
+          "enum": ["saham_idx", "saham_us", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
           "description": "Investment asset class."
         },
         "currency": {
           "type": "string",
-          "enum": ["IDR", "USD"],
+          "enum": ["IDR", "USD", "SGD", "SAR"],
           "description": "Pricing currency."
         },
         "units": {
@@ -185,9 +189,28 @@
           "type": "number",
           "description": "Projected annual return percentage."
         },
+        "historicalCagr": {
+          "type": "number",
+          "description": "Historical 3-5 year benchmark CAGR percentage."
+        },
         "dividendYield": {
           "type": "number",
           "description": "Annual dividend or yield percentage."
+        },
+        "firstPurchasedAt": {
+          "type": "string",
+          "description": "YYYY-MM-DD initial acquisition date for actual CAGR.",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "couponRate": {
+          "type": "number",
+          "description": "Annual Sukuk coupon rate percentage."
+        },
+        "maturityDate": {
+          "type": "string",
+          "description": "Sukuk maturity date string.",
+          "maxLength": 20
         },
         "priceUpdatedDate": {
           "type": "string",
@@ -280,7 +303,7 @@
         },
         "currency": {
           "type": "string",
-          "enum": ["IDR", "USD"],
+          "enum": ["IDR", "USD", "SGD", "SAR"],
           "description": "Transaction currency."
         },
         "walletId": {
@@ -317,7 +340,7 @@
         },
         "assetClass": {
           "type": "string",
-          "enum": ["saham_idx", "saham_us", "saham", "etf", "rdpu", "rdpo", "rdpt", "emas", "e_emas"],
+          "enum": ["saham_idx", "saham_us", "valas", "etf", "rdpu", "rdpo", "rdpt", "sukuk", "emas", "e_emas"],
           "description": "Related asset class."
         },
         "units": {
@@ -327,6 +350,10 @@
         "unitPrice": {
           "type": "number",
           "description": "Execution unit price."
+        },
+        "realizedGainIdr": {
+          "type": "number",
+          "description": "Realized capital gain or loss in IDR for tax estimation."
         },
         "note": {
           "type": "string",
@@ -373,7 +400,7 @@
     },
     "/users/{userId}/holdings/{holdingId}": {
       "schema": { "$ref": "#/entities/InvestmentHolding" },
-      "description": "User investment holdings across 9 asset classes."
+      "description": "User investment holdings across 10 asset classes."
     },
     "/users/{userId}/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/TransactionRecord" },

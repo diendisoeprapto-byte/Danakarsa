@@ -14,6 +14,7 @@ import {
   EXPENSE_CATEGORY_PRESETS,
   formatCurrency,
   INCOME_CATEGORY_PRESETS,
+  toIDR,
 } from '../utils/financeMath';
 
 export interface TransactionSubmitPayload {
@@ -26,6 +27,7 @@ export interface TransactionSubmitPayload {
   category: string;
   note: string;
   holdingId?: string;
+  ticker?: string;
   newTicker?: string;
   newName?: string;
   assetClass?: AssetClass;
@@ -33,7 +35,9 @@ export interface TransactionSubmitPayload {
   unitLabel?: InvestmentHolding['unitLabel'];
   unitPrice?: number;
   expectedCagr?: number;
+  historicalCagr?: number;
   dividendYield?: number;
+  realizedGainIdr?: number;
   deductFromWallet?: boolean;
   googleSymbol?: string;
   sourceUrl?: string;
@@ -83,7 +87,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [unitLabel, setUnitLabel] = useState<InvestmentHolding['unitLabel']>('lembar');
   const [unitPrice, setUnitPrice] = useState('');
   const [expectedCagr, setExpectedCagr] = useState('11.5');
+  const [historicalCagr, setHistoricalCagr] = useState('11.5');
   const [dividendYield, setDividendYield] = useState('2.0');
+  const [incomeHoldingId, setIncomeHoldingId] = useState('');
   const [deductFromWallet, setDeductFromWallet] = useState(true);
   const [googleSymbol, setGoogleSymbol] = useState<string | undefined>(undefined);
   const [sourceUrl, setSourceUrl] = useState<string | undefined>(undefined);
@@ -97,6 +103,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setLookupInfo('');
     setGoogleSymbol(undefined);
     setSourceUrl(undefined);
+    setIncomeHoldingId('');
     setType(initialType);
     setDate(todayStr);
     if (state.wallets.length > 0) {
@@ -208,21 +215,27 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       );
 
       setUnitPrice(String(quote.price));
+      const resolvedCurrency: CurrencyCode =
+        quote.currency === 'USD' || quote.currency === 'SGD' || quote.currency === 'SAR'
+          ? quote.currency
+          : 'IDR';
       if (buyMode === 'new') {
         setAssetName(quote.name);
-        if (quote.currency === 'USD' || quote.currency === 'IDR') {
-          setCurrency(quote.currency);
-          const matchWallet = state.wallets.find((w) => w.currency === quote.currency);
-          if (matchWallet) setWalletId(matchWallet.id);
+        setCurrency(resolvedCurrency);
+        const matchWallet = state.wallets.find((w) => w.currency === resolvedCurrency);
+        if (matchWallet) setWalletId(matchWallet.id);
+        if (typeof quote.dividendYield === 'number' && Number.isFinite(quote.dividendYield)) {
+          setDividendYield(String(quote.dividendYield));
+        }
+        if (typeof quote.historicalCagr === 'number' && Number.isFinite(quote.historicalCagr)) {
+          setHistoricalCagr(String(quote.historicalCagr));
+          setExpectedCagr(String(quote.historicalCagr));
         }
         setGoogleSymbol(quote.googleSymbol);
         setSourceUrl(quote.sourceUrl);
       }
       setLookupInfo(
-        `${quote.source}: ${quote.googleSymbol} = ${formatCurrency(
-          quote.price,
-          quote.currency === 'USD' ? 'USD' : 'IDR'
-        )}`
+        `${quote.source}: ${quote.googleSymbol} = ${formatCurrency(quote.price, resolvedCurrency)}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal cek harga di Google Finance.');
@@ -250,6 +263,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setError('Pilih dompet tujuan yang berbeda.');
         return;
       }
+      const linkedHolding =
+        type === 'income' && incomeHoldingId
+          ? state.holdings.find((h) => h.id === incomeHoldingId)
+          : undefined;
       onSubmit({
         type,
         date,
@@ -261,6 +278,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           type === 'transfer'
             ? 'Transfer Antar Dompet'
             : category.trim() || (type === 'income' ? 'Pemasukan' : 'Pengeluaran'),
+        holdingId: linkedHolding?.id,
+        ticker: linkedHolding?.ticker,
+        assetClass: linkedHolding?.assetClass,
         note: note.trim(),
       });
       onClose();
@@ -321,6 +341,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           unitLabel,
           unitPrice: p,
           expectedCagr: Number(expectedCagr) || ASSET_CLASS_MAP[assetClass].defaultCagr,
+          historicalCagr: Number(historicalCagr) || Number(expectedCagr) || ASSET_CLASS_MAP[assetClass].defaultCagr,
           dividendYield: Number(dividendYield) || 0,
           deductFromWallet,
           googleSymbol,
@@ -350,6 +371,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
       const multiplier = activeHolding.unitLabel === 'lot' ? 100 : 1;
       const totalAmt = u * multiplier * p;
+      const gainNative = (p - activeHolding.avgBuyPrice) * u * multiplier;
+      const realizedGainIdr = toIDR(
+        gainNative,
+        activeHolding.currency,
+        state.market.usdIdrRate,
+        state.market.sgdIdrRate ?? 11900,
+        state.market.sarIdrRate ?? 4250
+      );
       onSubmit({
         type: 'sell_investment',
         date,
@@ -359,9 +388,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         category: `Jual ${ASSET_CLASS_MAP[activeHolding.assetClass].shortLabel}`,
         note: note.trim() || `Penjualan ${u} ${activeHolding.unitLabel} ${activeHolding.ticker}`,
         holdingId: activeHolding.id,
+        ticker: activeHolding.ticker,
         assetClass: activeHolding.assetClass,
         units: u,
         unitPrice: p,
+        realizedGainIdr,
         deductFromWallet: true,
       });
       onClose();
@@ -552,6 +583,32 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
                 />
               </div>
+
+              {type === 'income' &&
+                state.holdings.length > 0 &&
+                (category.toLowerCase().includes('dividen') ||
+                  category.toLowerCase().includes('bagi hasil') ||
+                  category.toLowerCase().includes('kupon') ||
+                  category.toLowerCase().includes('imbal hasil') ||
+                  category.toLowerCase().includes('yield')) && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Tautkan ke Aset Investasi (Untuk Dividen &amp; Pajak DJP)
+                    </label>
+                    <select
+                      value={incomeHoldingId}
+                      onChange={(e) => setIncomeHoldingId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="">Tidak ditautkan (Pemasukan umum)</option>
+                      {state.holdings.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.ticker} — {h.name} ({ASSET_CLASS_MAP[h.assetClass].shortLabel})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
             </>
           )}
 
@@ -648,6 +705,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       >
                         <option value="IDR">IDR (Rupiah)</option>
                         <option value="USD">USD (Dolar AS)</option>
+                        <option value="SGD">SGD (Dolar Singapura)</option>
+                        <option value="SAR">SAR (Riyal Saudi)</option>
                       </select>
                     </div>
                   </div>

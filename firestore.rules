@@ -41,20 +41,21 @@ service cloud.firestore {
     }
 
     function isValidAssetClass(val) {
-      return val in ['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'];
+      return val in ['saham_idx', 'saham_us', 'valas', 'etf', 'rdpu', 'rdpo', 'rdpt', 'sukuk', 'emas', 'e_emas'];
     }
 
     function isValidAssetClassNumberMap(m, minVal, maxVal) {
       return m is map
-        && m.keys().hasAll(['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'])
-        && m.keys().hasOnly(['saham_idx', 'saham_us', 'saham', 'etf', 'rdpu', 'rdpo', 'rdpt', 'emas', 'e_emas'])
+        && m.keys().hasAll(['saham_idx', 'saham_us', 'valas', 'etf', 'rdpu', 'rdpo', 'rdpt', 'sukuk', 'emas', 'e_emas'])
+        && m.keys().hasOnly(['saham_idx', 'saham_us', 'valas', 'etf', 'rdpu', 'rdpo', 'rdpt', 'sukuk', 'emas', 'e_emas'])
         && m.saham_idx is number && m.saham_idx >= minVal && m.saham_idx <= maxVal
         && m.saham_us is number && m.saham_us >= minVal && m.saham_us <= maxVal
-        && m.saham is number && m.saham >= minVal && m.saham <= maxVal
+        && m.valas is number && m.valas >= minVal && m.valas <= maxVal
         && m.etf is number && m.etf >= minVal && m.etf <= maxVal
         && m.rdpu is number && m.rdpu >= minVal && m.rdpu <= maxVal
         && m.rdpo is number && m.rdpo >= minVal && m.rdpo <= maxVal
         && m.rdpt is number && m.rdpt >= minVal && m.rdpt <= maxVal
+        && m.sukuk is number && m.sukuk >= minVal && m.sukuk <= maxVal
         && m.emas is number && m.emas >= minVal && m.emas <= maxVal
         && m.e_emas is number && m.e_emas >= minVal && m.e_emas <= maxVal;
     }
@@ -76,13 +77,25 @@ service cloud.firestore {
     function isValidMarketMap(market) {
       return market is map
         && market.keys().hasAll(['usdIdrRate', 'goldPricePerGramIdr'])
-        && market.keys().hasOnly(['usdIdrRate', 'sgdIdrRate', 'sarIdrRate', 'goldPricePerGramIdr', 'lastSyncedAt', 'autoSyncEnabled'])
+        && market.keys().hasOnly([
+          'usdIdrRate', 'sgdIdrRate', 'sarIdrRate',
+          'goldAntamBuybackPriceIdr', 'goldAntamRetailPriceIdr',
+          'eGoldBsiBuybackPriceIdr', 'eGoldBsiRetailPriceIdr',
+          'goldPricePerGramIdr', 'lastSyncedAt', 'autoSyncEnabled',
+          'fxSource', 'fxSyncedAt'
+        ])
         && market.usdIdrRate is number && market.usdIdrRate > 0 && market.usdIdrRate <= 1000000
         && (!('sgdIdrRate' in market) || (market.sgdIdrRate is number && market.sgdIdrRate > 0 && market.sgdIdrRate <= 1000000))
         && (!('sarIdrRate' in market) || (market.sarIdrRate is number && market.sarIdrRate > 0 && market.sarIdrRate <= 1000000))
+        && (!('goldAntamBuybackPriceIdr' in market) || (market.goldAntamBuybackPriceIdr is number && market.goldAntamBuybackPriceIdr > 0 && market.goldAntamBuybackPriceIdr <= 100000000))
+        && (!('goldAntamRetailPriceIdr' in market) || (market.goldAntamRetailPriceIdr is number && market.goldAntamRetailPriceIdr > 0 && market.goldAntamRetailPriceIdr <= 100000000))
+        && (!('eGoldBsiBuybackPriceIdr' in market) || (market.eGoldBsiBuybackPriceIdr is number && market.eGoldBsiBuybackPriceIdr > 0 && market.eGoldBsiBuybackPriceIdr <= 100000000))
+        && (!('eGoldBsiRetailPriceIdr' in market) || (market.eGoldBsiRetailPriceIdr is number && market.eGoldBsiRetailPriceIdr > 0 && market.eGoldBsiRetailPriceIdr <= 100000000))
         && market.goldPricePerGramIdr is number && market.goldPricePerGramIdr > 0 && market.goldPricePerGramIdr <= 100000000
         && (!('lastSyncedAt' in market) || (market.lastSyncedAt is string && market.lastSyncedAt.size() <= 40))
-        && (!('autoSyncEnabled' in market) || market.autoSyncEnabled is bool);
+        && (!('autoSyncEnabled' in market) || market.autoSyncEnabled is bool)
+        && (!('fxSource' in market) || (market.fxSource is string && market.fxSource.size() <= 100))
+        && (!('fxSyncedAt' in market) || (market.fxSyncedAt is string && market.fxSyncedAt.size() <= 40));
     }
 
     function isValidProjectionMap(p) {
@@ -112,6 +125,7 @@ service cloud.firestore {
           'monthlyExpenseBaseIdr',
           'safeWithdrawalRatePct',
           'simulationMode',
+          'dripEnabled',
           'assetClassCagr',
           'customAllocationPct'
         ])
@@ -125,18 +139,43 @@ service cloud.firestore {
         && p.monthlyExpenseBaseIdr is number && p.monthlyExpenseBaseIdr >= 0 && p.monthlyExpenseBaseIdr <= 100000000000
         && p.safeWithdrawalRatePct is number && p.safeWithdrawalRatePct > 0 && p.safeWithdrawalRatePct <= 25
         && p.simulationMode in ['portfolio', 'custom_allocation']
+        && (!('dripEnabled' in p) || p.dripEnabled is bool)
         && isValidAssetClassNumberMap(p.assetClassCagr, -100, 200)
         && isValidAssetClassNumberMap(p.customAllocationPct, 0, 100);
     }
 
+    function isValidTaxSettingsMap(t) {
+      return t is map
+        && t.keys().hasAll([
+          'taxYear',
+          'sahamIdDividendReinvested',
+          'pph17RatePct',
+          'usWithholdingCreditIdr',
+          'goldHasNpwp'
+        ])
+        && t.keys().hasOnly([
+          'taxYear',
+          'sahamIdDividendReinvested',
+          'pph17RatePct',
+          'usWithholdingCreditIdr',
+          'goldHasNpwp'
+        ])
+        && t.taxYear is number && t.taxYear >= 2000 && t.taxYear <= 2100
+        && t.sahamIdDividendReinvested is bool
+        && t.pph17RatePct in [5, 15, 25, 30, 35]
+        && t.usWithholdingCreditIdr is number && t.usWithholdingCreditIdr >= 0 && t.usWithholdingCreditIdr <= 100000000000
+        && t.goldHasNpwp is bool;
+    }
+
     function isValidFinanceConfig(data) {
       return data.keys().hasAll(['ownerId', 'seeded', 'market', 'projection', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'seeded', 'market', 'projection', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'seeded', 'market', 'projection', 'taxSettings', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.seeded is bool
         && isValidMarketMap(data.market)
         && isValidProjectionMap(data.projection)
+        && (!('taxSettings' in data) || isValidTaxSettingsMap(data.taxSettings))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -163,7 +202,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
-          'avgBuyPrice', 'currentPrice', 'expectedCagr', 'dividendYield', 'priceUpdatedDate',
+          'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr', 'dividendYield',
+          'firstPurchasedAt', 'couponRate', 'maturityDate', 'priceUpdatedDate',
           'googleSymbol', 'dayChange', 'dayChangePct', 'priceSource', 'sourceUrl', 'lastSyncedAt',
           'createdAt', 'updatedAt'
         ])
@@ -178,7 +218,11 @@ service cloud.firestore {
         && data.avgBuyPrice is number && data.avgBuyPrice >= 0 && data.avgBuyPrice <= 10000000000
         && data.currentPrice is number && data.currentPrice >= 0 && data.currentPrice <= 10000000000
         && data.expectedCagr is number && data.expectedCagr >= -100 && data.expectedCagr <= 200
+        && (!('historicalCagr' in data) || (data.historicalCagr is number && data.historicalCagr >= -100 && data.historicalCagr <= 200))
         && data.dividendYield is number && data.dividendYield >= 0 && data.dividendYield <= 100
+        && (!('firstPurchasedAt' in data) || (data.firstPurchasedAt is string && data.firstPurchasedAt.size() >= 8 && data.firstPurchasedAt.size() <= 20))
+        && (!('couponRate' in data) || (data.couponRate is number && data.couponRate >= 0 && data.couponRate <= 100))
+        && (!('maturityDate' in data) || (data.maturityDate is string && data.maturityDate.size() <= 20))
         && data.priceUpdatedDate is string && data.priceUpdatedDate.size() >= 8 && data.priceUpdatedDate.size() <= 20
         && (!('googleSymbol' in data) || (data.googleSymbol is string && data.googleSymbol.size() <= 40))
         && (!('dayChange' in data) || data.dayChange is number)
@@ -197,8 +241,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'date', 'type', 'amount', 'currency', 'walletId', 'targetWalletId',
-          'category', 'holdingId', 'ticker', 'assetClass', 'units', 'unitPrice', 'note',
-          'createdAt', 'updatedAt'
+          'category', 'holdingId', 'ticker', 'assetClass', 'units', 'unitPrice',
+          'realizedGainIdr', 'note', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -214,6 +258,7 @@ service cloud.firestore {
         && (!('assetClass' in data) || isValidAssetClass(data.assetClass))
         && (!('units' in data) || (data.units is number && data.units >= 0))
         && (!('unitPrice' in data) || (data.unitPrice is number && data.unitPrice >= 0))
+        && (!('realizedGainIdr' in data) || data.realizedGainIdr is number)
         && data.note is string && data.note.size() <= 300
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -257,7 +302,10 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['market', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['projection', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['market', 'projection', 'seeded', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['taxSettings', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['market', 'projection', 'seeded', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['market', 'projection', 'taxSettings', 'seeded', 'updatedAt'])
           );
         allow delete: if false;
       }
@@ -302,16 +350,27 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'currentPrice', 'priceUpdatedDate', 'googleSymbol', 'dayChange',
-              'dayChangePct', 'priceSource', 'sourceUrl', 'lastSyncedAt', 'updatedAt'
+              'dayChangePct', 'dividendYield', 'historicalCagr',
+              'priceSource', 'sourceUrl', 'lastSyncedAt', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentPrice', 'priceSource', 'priceUpdatedDate', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'units', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'units', 'avgBuyPrice', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'expectedCagr', 'dividendYield', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+              'units', 'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr',
+              'dividendYield', 'firstPurchasedAt', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'units', 'avgBuyPrice', 'currentPrice', 'expectedCagr', 'dividendYield', 'priceUpdatedDate', 'updatedAt'
+              'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
+              'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr',
+              'dividendYield', 'firstPurchasedAt', 'googleSymbol', 'sourceUrl',
+              'priceUpdatedDate', 'updatedAt'
             ])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(holdingId);

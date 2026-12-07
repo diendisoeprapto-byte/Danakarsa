@@ -5,6 +5,7 @@ export type AssetClass =
   | 'rdpu'
   | 'rdpo'
   | 'rdpt'
+  | 'sukuk'
   | 'emas'
   | 'e_emas'
   | 'valas';
@@ -34,6 +35,8 @@ export interface InvestmentHolding {
   currentPrice: number;
   expectedCagr: number; // annual % e.g., 11.5
   dividendYield: number; // annual % e.g., 3.2
+  historicalCagr?: number; // 3-5y historical market CAGR %
+  firstPurchasedAt?: string; // YYYY-MM-DD for holding duration & actual CAGR
   updatedAt: string;
   googleSymbol?: string;
   dayChange?: number;
@@ -66,6 +69,7 @@ export interface TransactionRecord {
   assetClass?: AssetClass;
   units?: number;
   unitPrice?: number;
+  realizedGainIdr?: number;
   note: string;
 }
 
@@ -83,6 +87,8 @@ export interface AssetFormSubmitPayload {
   currentPrice: number;
   expectedCagr: number;
   dividendYield: number;
+  historicalCagr?: number;
+  firstPurchasedAt?: string;
   walletId?: string;
   note?: string;
   googleSymbol?: string;
@@ -100,6 +106,16 @@ export interface MarketAssumptions {
   goldPricePerGramIdr: number;
   lastSyncedAt?: string;
   autoSyncEnabled?: boolean;
+  fxSource?: string;
+  fxSyncedAt?: string;
+}
+
+export interface TaxSettings {
+  taxYear: number;
+  sahamIdDividendReinvested: boolean; // UU HPP / PMK 18/2021 (>=3 thn -> 0% PPh Final)
+  pph17RatePct: 5 | 15 | 25 | 30 | 35; // PPh Ps 17 bracket for US stocks & ETFs
+  usWithholdingCreditIdr: number; // Kredit Pajak Luar Negeri PPh Ps 24
+  goldHasNpwp: boolean; // 0.25% NPWP vs 0.5% non-NPWP for PPh Ps 22
 }
 
 export interface ProjectionConfig {
@@ -113,6 +129,7 @@ export interface ProjectionConfig {
   monthlyExpenseBaseIdr: number;
   safeWithdrawalRatePct: number; // e.g. 4.0%
   simulationMode: 'portfolio' | 'custom_allocation';
+  dripEnabled?: boolean; // Reinvestasi Dividen (DRIP)
   assetClassCagr: Record<AssetClass, number>;
   customAllocationPct: Record<AssetClass, number>;
 }
@@ -123,6 +140,7 @@ export interface FinanceAppState {
   transactions: TransactionRecord[];
   market: MarketAssumptions;
   projection: ProjectionConfig;
+  taxSettings?: TaxSettings;
 }
 
 export interface ProjectionYearPoint {
@@ -145,6 +163,7 @@ export interface ProjectionSummary {
   points: ProjectionYearPoint[];
   initialCapital: number;
   weightedCagrPct: number;
+  portfolioDividendYieldPct: number;
   effectiveNetCagrPct: number;
   finalNominalBase: number;
   finalRealBase: number;
@@ -161,10 +180,47 @@ export interface AssetClassMeta {
   id: AssetClass;
   label: string;
   shortLabel: string;
-  group: 'Saham & ETF' | 'Reksa Dana' | 'Emas' | 'Valas';
+  group: 'Saham & ETF' | 'Reksa Dana & Sukuk' | 'Emas' | 'Valas';
   defaultCagr: number;
   defaultUnitLabel: InvestmentHolding['unitLabel'];
   defaultCurrency: CurrencyCode;
   color: string;
   description: string;
+}
+
+export interface DjpTaxRow {
+  assetClass: AssetClass;
+  label: string;
+  taxRuleSummary: string;
+  realizedSalesIdr: number;
+  realizedGainIdr: number;
+  realizedDividendOrCouponIdr: number;
+  withheldFinalTaxIdr: number; // Sudah Dipotong Otomatis (Final / Bukti Potong)
+  selfPaidTaxIdr: number; // Kurang Bayar Mandiri (Setor SPT Tahunan)
+  totalTaxIdr: number;
+  isTaxExempt: boolean;
+  statusNote: string;
+}
+
+export interface SptAssetEntry {
+  id: string;
+  code: string;
+  name: string;
+  sptCategory: string;
+  costBasisIdr: number;
+  yearEndMarketValueIdr: number;
+}
+
+export interface DjpTaxSummary {
+  taxYear: number;
+  totalEstimatedTaxIdr: number;
+  totalWithheldFinalIdr: number;
+  totalSelfPaidSptIdr: number;
+  rows: DjpTaxRow[];
+  sptAssets: SptAssetEntry[];
+  totalSptCostBasisIdr: number;
+  totalSptMarketValueIdr: number;
+  zakatMaalNisabIdr: number; // Setara 85g emas Antam
+  zakatMaalEligible: boolean;
+  zakatMaalAmountIdr: number; // 2.5% dari harta bersih jika >= nisab
 }

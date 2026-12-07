@@ -15,7 +15,7 @@ import {
   formatIDR,
   getDefaultExpenseMonth,
   getWalletBalanceIDR,
-  toIDR,
+  txAmountToIDR,
 } from '../utils/financeMath';
 import { ActiveTab } from './HeaderBar';
 
@@ -259,6 +259,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
               >
                 <option value="IDR">IDR (Rupiah)</option>
                 <option value="USD">USD (Dolar AS)</option>
+                <option value="SGD">SGD (Dolar SG)</option>
+                <option value="SAR">SAR (Riyal Saudi)</option>
               </select>
             </div>
             <div>
@@ -346,7 +348,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                       <p className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {formatCurrency(w.balance, w.currency)}
                       </p>
-                      {w.currency === 'USD' && (
+                      {w.currency !== 'IDR' && (
                         <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                           ≈ {formatIDR(idrEquiv)}
                         </p>
@@ -701,9 +703,9 @@ export const WalletView: React.FC<WalletViewProps> = ({
                           {isInflow ? '+' : '-'}
                           {formatCurrency(tx.amount, tx.currency)}
                         </p>
-                        {tx.currency === 'USD' && (
+                        {tx.currency !== 'IDR' && (
                           <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            ≈ {formatIDR(toIDR(tx.amount, tx.currency, state.market.usdIdrRate))}
+                            ≈ {formatIDR(txAmountToIDR(tx, state.market))}
                           </p>
                         )}
                       </td>

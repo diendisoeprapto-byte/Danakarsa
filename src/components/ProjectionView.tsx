@@ -256,6 +256,11 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               CAGR Tertimbang: <strong className="font-mono text-slate-800 dark:text-slate-200">{summary.weightedCagrPct.toFixed(2)}%</strong>/thn ·
+              {(cfg.dripEnabled ?? true) && summary.portfolioDividendYieldPct > 0 && (
+                <>
+                  {' '}DRIP Yield: <strong className="font-mono text-emerald-700 dark:text-emerald-400">+{summary.portfolioDividendYieldPct.toFixed(2)}%</strong>/thn ·
+                </>
+              )}{' '}
               Net setelah biaya/pajak: <strong className="font-mono text-emerald-700 dark:text-emerald-400">{summary.effectiveNetCagrPct.toFixed(2)}%</strong>/thn ·
               Inflasi: <strong className="font-mono text-slate-800 dark:text-slate-200">{cfg.inflationPct}%</strong>/thn
             </p>
@@ -673,7 +678,25 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
                 />
               </div>
+            <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfg.dripEnabled ?? true}
+                  onChange={(e) => updateField('dripEnabled', e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span>
+                  <strong className="font-medium text-slate-900 dark:text-slate-100">
+                    Reinvestasi Dividen &amp; Kupon (DRIP)
+                  </strong>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    Otomatis menggulung rata-rata dividend yield portofolio ({summary.portfolioDividendYieldPct.toFixed(2)}%/thn) ke pertumbuhan majemuk.
+                  </span>
+                </span>
+              </label>
             </div>
+          </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -871,7 +894,7 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
                 <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>
                     {showAllClasses
-                      ? 'Menampilkan semua 9 kelas instrumen'
+                      ? `Menampilkan semua ${ASSET_CLASS_LIST.length} kelas instrumen`
                       : `Menampilkan ${visibleAssetClasses.length} kelas aset yang dimiliki di Menu Investasi`}
                   </span>
                   <button

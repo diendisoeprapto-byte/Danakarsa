@@ -28,14 +28,21 @@ interface AssetFormModalProps {
 }
 
 type CategoryType = 'saham_idx' | 'saham_us' | 'rdpu' | 'emas' | 'valas';
+type FundSubClass = 'rdpu' | 'rdpt' | 'rdpo' | 'sukuk';
 
 const ISSI_PRESETS = ['TLKM', 'BRIS', 'SIDO', 'MPMX', 'ULTJ', 'ADRO', 'ANTM', 'ICBP'];
 const GLOBAL_PRESETS = ['SPUS', 'HLAL', 'NVDA', 'CVX', 'AAPL', 'MSFT', 'VOO'];
-const RDPU_PRESETS = [
-  { name: 'Sucorinvest Sharia Money Market', ticker: 'SMMF', class: 'rdpu' as AssetClass },
-  { name: 'Majoris Sukuk Negara Indonesia', ticker: 'MSNI', class: 'rdpo' as AssetClass },
-  { name: 'Sukuk Ritel SR019', ticker: 'SR019', class: 'rdpt' as AssetClass },
-  { name: 'Sukuk Tabungan ST011', ticker: 'ST011', class: 'rdpo' as AssetClass },
+const RDPU_PRESETS: Array<{
+  name: string;
+  ticker: string;
+  class: FundSubClass;
+  yield: string;
+  cagr: string;
+}> = [
+  { name: 'Sucorinvest Sharia Money Market', ticker: 'SMMF', class: 'rdpu', yield: '4.85', cagr: '5.3' },
+  { name: 'Bahana ABF Indonesia Bond Index', ticker: 'ABF-ID', class: 'rdpt', yield: '6.75', cagr: '6.9' },
+  { name: 'Majoris Sukuk Negara Indonesia', ticker: 'MSNI', class: 'rdpo', yield: '6.5', cagr: '7.4' },
+  { name: 'Sukuk Ritel Negara SR019', ticker: 'SR019', class: 'sukuk', yield: '6.4', cagr: '6.4' },
 ];
 
 export const AssetFormModal: React.FC<AssetFormModalProps> = ({
@@ -47,11 +54,13 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
   const [mode, setMode] = useState<'existing' | 'new_purchase'>('existing');
   const [holdingActionMode, setHoldingActionMode] = useState<'add_position' | 'edit'>('add_position');
 
   // Selected Category
   const [categoryType, setCategoryType] = useState<CategoryType>('saham_idx');
+  const [fundSubClass, setFundSubClass] = useState<FundSubClass>('rdpu');
 
   // Fields
   const [ticker, setTicker] = useState('');
@@ -62,7 +71,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [avgBuyPrice, setAvgBuyPrice] = useState('');
   const [currentPrice, setCurrentPrice] = useState('');
   const [expectedCagr, setExpectedCagr] = useState('11.5');
+  const [historicalCagr, setHistoricalCagr] = useState('11.5');
   const [dividendYield, setDividendYield] = useState('2.8');
+  const [firstPurchasedAt, setFirstPurchasedAt] = useState(todayStr);
   const [walletId, setWalletId] = useState(state.wallets[0]?.id ?? '');
   const [note, setNote] = useState('');
 
@@ -75,6 +86,76 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupInfo, setLookupInfo] = useState('');
   const [error, setError] = useState('');
+
+  const applyCategory = (cat: CategoryType, overrideFundClass?: FundSubClass, overrideGoldType?: 'emas' | 'e_emas') => {
+    setCategoryType(cat);
+    setLookupInfo('');
+    setError('');
+
+    if (cat === 'saham_idx') {
+      setTicker('TLKM');
+      setName('Telkom Indonesia (Persero) Tbk');
+      setCurrency('IDR');
+      setUnitLabel('lot');
+      setAvgBuyPrice('3200');
+      setCurrentPrice('3450');
+      setExpectedCagr('11.5');
+      setHistoricalCagr('11.5');
+      setDividendYield('4.2');
+    } else if (cat === 'saham_us') {
+      setTicker('SPUS');
+      setName('SP Funds S&P 500 Sharia Industry ETF');
+      setCurrency('USD');
+      setUnitLabel('share');
+      setAvgBuyPrice('38.5');
+      setCurrentPrice('42.0');
+      setExpectedCagr('12.0');
+      setHistoricalCagr('12.5');
+      setDividendYield('1.2');
+    } else if (cat === 'rdpu') {
+      const targetSub = overrideFundClass ?? 'rdpu';
+      setFundSubClass(targetSub);
+      const matchPreset = RDPU_PRESETS.find((p) => p.class === targetSub) ?? RDPU_PRESETS[0];
+      setTicker(matchPreset.ticker);
+      setName(matchPreset.name);
+      setCurrency('IDR');
+      setUnitLabel('unit');
+      setAvgBuyPrice(targetSub === 'sukuk' ? '1000000' : '1800');
+      setCurrentPrice(targetSub === 'sukuk' ? '1000000' : '1895');
+      setExpectedCagr(matchPreset.cagr);
+      setHistoricalCagr(matchPreset.cagr);
+      setDividendYield(matchPreset.yield);
+    } else if (cat === 'emas') {
+      const targetGold = overrideGoldType ?? goldType;
+      const isAntam = targetGold === 'emas';
+      setGoldType(targetGold);
+      setTicker(isAntam ? 'ANTAM' : 'E-EMAS');
+      setName(isAntam ? 'Emas Batangan Antam 24K' : 'e-Emas Bank Syariah Indonesia (BSI)');
+      setCurrency('IDR');
+      setUnitLabel('gram');
+      const retail = isAntam
+        ? String(state.market.goldAntamRetailPriceIdr || 1585000)
+        : String(state.market.eGoldBsiRetailPriceIdr || 1580000);
+      const buyback = isAntam
+        ? String(state.market.goldAntamBuybackPriceIdr || 1540000)
+        : String(state.market.eGoldBsiBuybackPriceIdr || 1535000);
+      setAvgBuyPrice(retail);
+      setCurrentPrice(buyback);
+      setExpectedCagr('8.2');
+      setHistoricalCagr('9.0');
+      setDividendYield('0');
+    } else if (cat === 'valas') {
+      setTicker('USD');
+      setName('Tabungan Valas USD');
+      setCurrency('USD');
+      setUnitLabel('unit');
+      setAvgBuyPrice(String(state.market.usdIdrRate || 16000));
+      setCurrentPrice(String(state.market.usdIdrRate || 16000));
+      setExpectedCagr('3.5');
+      setHistoricalCagr('3.2');
+      setDividendYield('1.0');
+    }
+  };
 
   // Setup initial state when modal opens
   useEffect(() => {
@@ -89,7 +170,6 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     }
 
     if (presetHolding) {
-      // Editing or adding to existing holding
       setMode('existing');
       setHoldingActionMode('add_position');
       setTicker(presetHolding.ticker);
@@ -99,99 +179,44 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setAvgBuyPrice(String(presetHolding.avgBuyPrice));
       setCurrentPrice(String(presetHolding.currentPrice));
       setExpectedCagr(String(presetHolding.expectedCagr));
+      setHistoricalCagr(String(presetHolding.historicalCagr ?? presetHolding.expectedCagr));
       setDividendYield(String(presetHolding.dividendYield));
+      setFirstPurchasedAt(presetHolding.firstPurchasedAt || presetHolding.updatedAt || todayStr);
       setUnits('');
       setGoogleSymbol(presetHolding.googleSymbol);
       setSourceUrl(presetHolding.sourceUrl);
 
       if (presetHolding.assetClass === 'saham_idx') setCategoryType('saham_idx');
       else if (presetHolding.assetClass === 'saham_us' || presetHolding.assetClass === 'etf') setCategoryType('saham_us');
+      else if (presetHolding.assetClass === 'valas') setCategoryType('valas');
       else if (presetHolding.assetClass === 'emas' || presetHolding.assetClass === 'e_emas') {
         setCategoryType('emas');
         setGoldType(presetHolding.assetClass);
       } else {
         setCategoryType('rdpu');
+        setFundSubClass(presetHolding.assetClass as FundSubClass);
       }
       return;
     }
 
-    // New Asset Setup
     setHoldingActionMode('add_position');
-    setMode('existing'); // Default mode 1: Aset Sudah Dimiliki (Saldo Awal)
+    setMode('existing');
+    setFirstPurchasedAt(todayStr);
 
     if (presetAssetClass) {
       if (presetAssetClass === 'saham_idx') applyCategory('saham_idx');
       else if (presetAssetClass === 'saham_us' || presetAssetClass === 'etf') applyCategory('saham_us');
+      else if (presetAssetClass === 'valas') applyCategory('valas');
       else if (presetAssetClass === 'emas' || presetAssetClass === 'e_emas') {
-        applyCategory('emas');
-        setGoldType(presetAssetClass);
+        applyCategory('emas', undefined, presetAssetClass);
       } else {
-        applyCategory('rdpu');
+        applyCategory('rdpu', presetAssetClass as FundSubClass);
       }
     } else {
       applyCategory('saham_idx');
     }
-  }, [isOpen, presetAssetClass, presetHolding, state.wallets, state.market.goldPricePerGramIdr]);
-
-  const applyCategory = (cat: CategoryType) => {
-    setCategoryType(cat);
-    setLookupInfo('');
-    setError('');
-
-    if (cat === 'saham_idx') {
-      setTicker('TLKM');
-      setName('Telkom Indonesia (Persero) Tbk');
-      setCurrency('IDR');
-      setUnitLabel('lot');
-      setAvgBuyPrice('3200');
-      setCurrentPrice('3450');
-      setExpectedCagr('11.5');
-      setDividendYield('4.2');
-    } else if (cat === 'saham_us') {
-      setTicker('SPUS');
-      setName('SP Funds S&P 500 Sharia Industry ETF');
-      setCurrency('USD');
-      setUnitLabel('share');
-      setAvgBuyPrice('38.5');
-      setCurrentPrice('42.0');
-      setExpectedCagr('12.0');
-      setDividendYield('1.2');
-    } else if (cat === 'rdpu') {
-      setTicker('SMMF');
-      setName('Sucorinvest Sharia Money Market Fund');
-      setCurrency('IDR');
-      setUnitLabel('unit');
-      setAvgBuyPrice('1800');
-      setCurrentPrice('1895');
-      setExpectedCagr('5.5');
-      setDividendYield('0');
-    } else if (cat === 'emas') {
-      const isAntam = goldType === 'emas';
-      setTicker(isAntam ? 'ANTAM' : 'E-EMAS');
-      setName(isAntam ? 'Emas Batangan Antam 24K' : 'e-Emas Bank Syariah Indonesia (BSI)');
-      setCurrency('IDR');
-      setUnitLabel('gram');
-      const retail = isAntam
-        ? String(state.market.goldAntamRetailPriceIdr || 1585000)
-        : String(state.market.eGoldBsiRetailPriceIdr || 1580000);
-      const buyback = isAntam
-        ? String(state.market.goldAntamBuybackPriceIdr || 1540000)
-        : String(state.market.eGoldBsiBuybackPriceIdr || 1535000);
-      setAvgBuyPrice(retail);
-      setCurrentPrice(buyback);
-      setExpectedCagr('8.2');
-      setDividendYield('0');
-    } else if (cat === 'valas') {
-      setTicker('USD-VALAS');
-      setName('Tabungan Valas USD');
-      setCurrency('USD');
-      setUnitLabel('unit');
-      setAvgBuyPrice(String(state.market.usdIdrRate || 16000));
-      setCurrentPrice(String(state.market.usdIdrRate || 16000));
-      setExpectedCagr('2.5');
-      setDividendYield('1.0');
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, presetAssetClass, presetHolding]);
 
   const handleLookupGoogle = async () => {
     if (!ticker.trim()) {
@@ -202,9 +227,23 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     setError('');
     setLookupInfo('');
     try {
+      const targetClass: AssetClass =
+        categoryType === 'saham_idx'
+          ? 'saham_idx'
+          : categoryType === 'saham_us'
+            ? ticker.toUpperCase().includes('ETF') || ticker.toUpperCase() === 'VOO' || ticker.toUpperCase() === 'SPUS' || ticker.toUpperCase() === 'HLAL'
+              ? 'etf'
+              : 'saham_us'
+            : categoryType === 'emas'
+              ? goldType
+              : categoryType === 'valas'
+                ? 'valas'
+                : fundSubClass;
+
       const quote = await fetchSingleGoogleQuote(
         {
           ticker: ticker.trim().toUpperCase(),
+          assetClass: targetClass,
           currency: categoryType === 'saham_us' ? 'USD' : currency,
           name,
         },
@@ -212,19 +251,27 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       );
       setCurrentPrice(String(quote.price));
       setName(quote.name);
-      if (quote.currency === 'USD' || quote.currency === 'IDR' || quote.currency === 'SGD' || quote.currency === 'SAR') {
-        setCurrency(quote.currency);
+      const resolvedCurrency: CurrencyCode =
+        quote.currency === 'USD' || quote.currency === 'SGD' || quote.currency === 'SAR'
+          ? quote.currency
+          : 'IDR';
+      setCurrency(resolvedCurrency);
+      if (typeof quote.dividendYield === 'number' && Number.isFinite(quote.dividendYield)) {
+        setDividendYield(String(quote.dividendYield));
+      }
+      if (typeof quote.historicalCagr === 'number' && Number.isFinite(quote.historicalCagr)) {
+        setHistoricalCagr(String(quote.historicalCagr));
+        setExpectedCagr(String(quote.historicalCagr));
       }
       setGoogleSymbol(quote.googleSymbol);
       setSourceUrl(quote.sourceUrl);
       setLookupInfo(
-        `${quote.source}: ${quote.googleSymbol} = ${formatCurrency(
-          quote.price,
-          quote.currency === 'USD' ? 'USD' : 'IDR'
-        )}`
+        `${quote.source}: ${quote.googleSymbol} = ${formatCurrency(quote.price, resolvedCurrency)}` +
+          (typeof quote.dividendYield === 'number' ? ` · Div. Yield ${quote.dividendYield}%` : '') +
+          (typeof quote.historicalCagr === 'number' ? ` · CAGR 5Th ${quote.historicalCagr}%` : '')
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengambil harga Google Finance.');
+      setError(err instanceof Error ? err.message : 'Gagal mengambil harga pasar.');
     } finally {
       setLookupLoading(false);
     }
@@ -232,14 +279,12 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Multiplier for lots vs units
   const isLot = unitLabel === 'lot';
   const multiplier = isLot ? 100 : 1;
   const numUnits = Number(units) || 0;
   const numAvgBuy = Number(avgBuyPrice) || 0;
   const numCurrent = Number(currentPrice) || 0;
 
-  // Calculation for adding to existing holding
   const isAddingToHolding = Boolean(presetHolding) && holdingActionMode === 'add_position';
   const effectiveTotalUnits = isAddingToHolding
     ? (presetHolding?.units ?? 0) + numUnits
@@ -247,14 +292,11 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
   const effectiveWeightedAvg = (() => {
     if (!isAddingToHolding || !presetHolding) return numAvgBuy;
-    const currentUnitsEffective = presetHolding.units;
-    const newUnitsEffective = numUnits;
-    const totalU = currentUnitsEffective + newUnitsEffective;
+    const totalU = presetHolding.units + numUnits;
     if (totalU <= 0) return numAvgBuy;
-    return (currentUnitsEffective * presetHolding.avgBuyPrice + newUnitsEffective * numAvgBuy) / totalU;
+    return (presetHolding.units * presetHolding.avgBuyPrice + numUnits * numAvgBuy) / totalU;
   })();
 
-  // Metric computations
   const effectiveUnits = numUnits * multiplier;
   const costBasisNative = effectiveUnits * numAvgBuy;
   const marketValueNative = effectiveUnits * numCurrent;
@@ -292,20 +334,23 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     let targetAssetClass: AssetClass = 'saham_idx';
     if (categoryType === 'saham_idx') targetAssetClass = 'saham_idx';
     else if (categoryType === 'saham_us') {
-      targetAssetClass = ticker.toUpperCase().includes('ETF') || ticker.toUpperCase() === 'VOO' || ticker.toUpperCase() === 'SPUS' || ticker.toUpperCase() === 'HLAL'
-        ? 'etf'
-        : 'saham_us';
+      const upper = ticker.toUpperCase();
+      targetAssetClass =
+        upper.includes('ETF') || upper === 'VOO' || upper === 'SPUS' || upper === 'HLAL' || upper === 'QQQ'
+          ? 'etf'
+          : 'saham_us';
     } else if (categoryType === 'emas') {
       targetAssetClass = goldType;
     } else if (categoryType === 'valas') {
-      targetAssetClass = 'rdpu';
+      targetAssetClass = 'valas';
     } else {
-      targetAssetClass = 'rdpu';
+      targetAssetClass = fundSubClass;
     }
 
     if (presetHolding && holdingActionMode === 'edit') {
       onSubmit({
         mode: 'existing',
+        actionType: 'edit_holding',
         holdingId: presetHolding.id,
         assetClass: presetHolding.assetClass,
         ticker: ticker.trim().toUpperCase(),
@@ -316,7 +361,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
         avgBuyPrice: numAvgBuy > 0 ? numAvgBuy : presetHolding.avgBuyPrice,
         currentPrice: numCurrent > 0 ? numCurrent : presetHolding.currentPrice,
         expectedCagr: Number(expectedCagr) || presetHolding.expectedCagr,
+        historicalCagr: Number(historicalCagr) || presetHolding.historicalCagr || presetHolding.expectedCagr,
         dividendYield: Number(dividendYield) || 0,
+        firstPurchasedAt: firstPurchasedAt || presetHolding.firstPurchasedAt || todayStr,
         googleSymbol,
         sourceUrl,
       });
@@ -326,6 +373,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
     onSubmit({
       mode,
+      actionType: 'add_position',
       holdingId: presetHolding?.id,
       assetClass: targetAssetClass,
       ticker: ticker.trim().toUpperCase(),
@@ -336,7 +384,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       avgBuyPrice: numAvgBuy,
       currentPrice: numCurrent,
       expectedCagr: Number(expectedCagr) || ASSET_CLASS_MAP[targetAssetClass]?.defaultCagr || 10,
+      historicalCagr: Number(historicalCagr) || Number(expectedCagr) || ASSET_CLASS_MAP[targetAssetClass]?.defaultCagr || 10,
       dividendYield: Number(dividendYield) || 0,
+      firstPurchasedAt: firstPurchasedAt || todayStr,
       walletId: mode === 'new_purchase' ? walletId : undefined,
       note: note.trim(),
       googleSymbol,
@@ -351,7 +401,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="asset-modal-title"
-        className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-2xl my-8 transition-all"
+        className="w-full max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-2xl my-8 transition-all"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -362,8 +412,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             >
               <span>{presetHolding ? 'Kelola Posisi Aset' : '+ Tambah Aset / Investasi'}</span>
               {presetHolding && (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-mono">
-                  {presetHolding.ticker}
+                <span className="text-sm font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                  · {presetHolding.ticker}
                 </span>
               )}
             </h2>
@@ -414,7 +464,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           </div>
         ) : null}
 
-        {/* 1. Mode Pencatatan (Toggle di Bagian Atas Form) */}
+        {/* 1. Mode Pencatatan */}
         {!presetHolding || holdingActionMode === 'add_position' ? (
           <div className="mt-4">
             <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl">
@@ -427,11 +477,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                 }`}
               >
-                <div className="flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${mode === 'existing' ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                  <span>Mode 1: Aset Sudah Dimiliki (Saldo Awal)</span>
-                </div>
-                <span className="text-[10px] text-slate-500 font-normal pl-3.5 mt-0.5">
+                <span>Mode 1: Aset Sudah Dimiliki (Saldo Awal)</span>
+                <span className="text-[10px] text-slate-500 font-normal mt-0.5">
                   Input portofolio lama tanpa memotong saldo kas/RDN
                 </span>
               </button>
@@ -445,11 +492,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                 }`}
               >
-                <div className="flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${mode === 'new_purchase' ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                  <span>Mode 2: Pembelian Baru (Transaksi)</span>
-                </div>
-                <span className="text-[10px] text-slate-500 font-normal pl-3.5 mt-0.5">
+                <span>Mode 2: Pembelian Baru (Transaksi)</span>
+                <span className="text-[10px] text-slate-500 font-normal mt-0.5">
                   Potong saldo kas/RDN &amp; catat di riwayat transaksi
                 </span>
               </button>
@@ -457,7 +501,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           </div>
         ) : null}
 
-        {/* 2. Pilihan Kelas Aset (5 Kategori Spesifik) */}
+        {/* 2. Pilihan Kelas Aset (5 Kategori Utama) */}
         {!presetHolding && (
           <div className="mt-5">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
@@ -467,9 +511,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
               {[
                 { id: 'saham_idx', label: 'Saham Syariah (ISSI)' },
                 { id: 'saham_us', label: 'Saham & ETF Global' },
-                { id: 'rdpu', label: 'RDPU & Sukuk' },
+                { id: 'rdpu', label: 'Reksa Dana & Sukuk' },
                 { id: 'emas', label: 'Logam Mulia (Emas)' },
-                { id: 'valas', label: 'Tabungan Valas' },
+                { id: 'valas', label: 'Investasi Valas' },
               ].map((item) => (
                 <button
                   key={item.id}
@@ -489,7 +533,6 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          {/* Quick Presets for Each Category */}
           {!presetHolding && categoryType === 'saham_idx' && (
             <div>
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
@@ -531,7 +574,13 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     type="button"
                     onClick={() => {
                       setTicker(p);
-                      setName(p === 'SPUS' ? 'SP Funds S&P 500 Sharia Industry ETF' : p === 'HLAL' ? 'Wahed FTSE USA Shariah ETF' : `${p} Global Corp`);
+                      setName(
+                        p === 'SPUS'
+                          ? 'SP Funds S&P 500 Sharia Industry ETF'
+                          : p === 'HLAL'
+                            ? 'Wahed FTSE USA Shariah ETF'
+                            : `${p} Global Corp`
+                      );
                       setCurrency('USD');
                       setUnitLabel('share');
                     }}
@@ -549,20 +598,64 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           )}
 
           {!presetHolding && categoryType === 'rdpu' && (
-            <div>
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-                Pilihan Reksa Dana &amp; Sukuk Syariah:
-              </p>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Sub-Kelas Instrumen:
+                </span>
+                {(
+                  [
+                    ['rdpu', 'RDPU (Dana Darurat)'],
+                    ['rdpt', 'RDPT (Pend. Tetap)'],
+                    ['rdpo', 'RDPO (Obligasi/Proteksi)'],
+                    ['sukuk', 'Sukuk (SR/ST/Korporasi)'],
+                  ] as const
+                ).map(([subId, subLabel]) => (
+                  <label key={subId} className="flex items-center gap-1.5 text-xs cursor-pointer">
+                    <input
+                      type="radio"
+                      name="fundSubClass"
+                      checked={fundSubClass === subId}
+                      onChange={() => {
+                        setFundSubClass(subId);
+                        const match = RDPU_PRESETS.find((p) => p.class === subId);
+                        if (match) {
+                          setTicker(match.ticker);
+                          setName(match.name);
+                          setExpectedCagr(match.cagr);
+                          setHistoricalCagr(match.cagr);
+                          setDividendYield(match.yield);
+                          if (subId === 'sukuk') {
+                            setAvgBuyPrice('1000000');
+                            setCurrentPrice('1000000');
+                          }
+                        }
+                      }}
+                      className="text-emerald-600"
+                    />
+                    <span>{subLabel}</span>
+                  </label>
+                ))}
+              </div>
+
               <div className="flex flex-wrap gap-1.5">
                 {RDPU_PRESETS.map((p) => (
                   <button
                     key={p.ticker}
                     type="button"
                     onClick={() => {
+                      setFundSubClass(p.class);
                       setTicker(p.ticker);
                       setName(p.name);
                       setCurrency('IDR');
                       setUnitLabel('unit');
+                      setExpectedCagr(p.cagr);
+                      setHistoricalCagr(p.cagr);
+                      setDividendYield(p.yield);
+                      if (p.class === 'sukuk') {
+                        setAvgBuyPrice('1000000');
+                        setCurrentPrice('1000000');
+                      }
                     }}
                     className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                       ticker === p.ticker
@@ -628,8 +721,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     checked={currency === c}
                     onChange={() => {
                       setCurrency(c);
-                      setTicker(`${c}-VALAS`);
-                      setName(`Tabungan Valas ${c}`);
+                      setTicker(c);
+                      setName(`Simpanan Valas ${c}`);
                       const r =
                         c === 'USD'
                           ? state.market.usdIdrRate || 16000
@@ -699,7 +792,15 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {isAddingToHolding ? '+ Tambahan Unit / Lot' : categoryType === 'saham_idx' ? 'Jumlah Lot (1 lot = 100 lbr)' : categoryType === 'emas' ? 'Berat Emas (Gram)' : categoryType === 'valas' ? `Saldo Valas (${currency})` : 'Jumlah Lembar / Unit'}
+                {isAddingToHolding
+                  ? '+ Tambahan Unit / Lot'
+                  : categoryType === 'saham_idx'
+                    ? 'Jumlah Lot (1 lot = 100 lbr)'
+                    : categoryType === 'emas'
+                      ? 'Berat Emas (Gram)'
+                      : categoryType === 'valas'
+                        ? `Saldo Valas (${currency})`
+                        : 'Jumlah Lembar / Unit'}
               </label>
               <input
                 type="number"
@@ -751,7 +852,6 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
           </div>
 
-          {/* Average Up/Down Live Preview when adding to existing position */}
           {isAddingToHolding && presetHolding && numUnits > 0 && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-1.5 text-xs">
               <div className="flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-semibold">
@@ -775,7 +875,6 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
           )}
 
-          {/* Source Wallet selector for Mode 2 (Pembelian Baru) */}
           {mode === 'new_purchase' && (
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -795,11 +894,23 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
           )}
 
-          {/* Additional details */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* CAGR, Dividend & First Purchased Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Estimasi Pertumbuhan / CAGR (%/thn)
+                Tanggal Beli Pertama
+              </label>
+              <input
+                type="date"
+                value={firstPurchasedAt}
+                max={todayStr}
+                onChange={(e) => setFirstPurchasedAt(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Target CAGR (%/thn)
               </label>
               <input
                 type="number"
@@ -811,7 +922,19 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Dividen / Bagi Hasil Tahunan (%)
+                CAGR Historis 3–5Th (%)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                value={historicalCagr}
+                onChange={(e) => setHistoricalCagr(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Dividen / Kupon (%)
               </label>
               <input
                 type="number"
@@ -837,7 +960,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             />
           </div>
 
-          {/* 3. Validasi & Pratinjau Otomatis */}
+          {/* Validasi & Pratinjau Otomatis */}
           <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
             <p className="font-semibold text-slate-900 dark:text-slate-100 text-[11px] uppercase tracking-wider">
               Pratinjau Nilai Investasi &amp; Imbal Hasil:
