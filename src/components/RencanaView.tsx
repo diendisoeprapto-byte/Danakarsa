@@ -3,6 +3,9 @@ import {
   ArrowUpRight,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   RotateCcw,
   ShoppingBag,
@@ -16,9 +19,12 @@ import {
 } from '../types/finance';
 import {
   calculateInvestmentPlanSummary,
+  calculatePlanSequentialYears,
+  calculatePlanYearDetails,
   formatIDR,
   formatMonthLabel,
   formatPlanCompactIDR,
+  PLAN_DROPDOWN_YEARS,
   PLAN_MILESTONE_YEARS,
 } from '../utils/financeMath';
 import { ActiveTab } from './HeaderBar';
@@ -56,12 +62,33 @@ export const RencanaView: React.FC<RencanaViewProps> = ({
 }) => {
   const plan = state.investmentPlan!;
   const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentCalendarYear = new Date().getFullYear();
+
   const summary = useMemo(
     () => calculateInvestmentPlanSummary(plan, state.transactions, state.market, currentMonthKey),
     [plan, state.transactions, state.market, currentMonthKey]
   );
 
   const [hoveredYear, setHoveredYear] = useState<number>(20);
+  const [selectedProjectionYear, setSelectedProjectionYear] = useState<string>('milestones');
+
+  const singleYearNumber = selectedProjectionYear.startsWith('year-')
+    ? parseInt(selectedProjectionYear.replace('year-', ''), 10)
+    : null;
+
+  const singleYearDetail = useMemo(() => {
+    if (singleYearNumber && singleYearNumber >= 1 && singleYearNumber <= 50) {
+      return calculatePlanYearDetails(plan, singleYearNumber, currentCalendarYear);
+    }
+    return null;
+  }, [plan, singleYearNumber, currentCalendarYear]);
+
+  const sequentialYearRows = useMemo(() => {
+    if (selectedProjectionYear === 'full_range') {
+      return calculatePlanSequentialYears(plan, 20, currentCalendarYear);
+    }
+    return [];
+  }, [plan, selectedProjectionYear, currentCalendarYear]);
 
   const handleUpdateParam = (
     field: 'stepUpBiennialPct' | 'inflationPct' | 'activePlanYear',
@@ -557,7 +584,10 @@ export const RencanaView: React.FC<RencanaViewProps> = ({
                     className="cursor-pointer transition-opacity"
                     style={{ opacity: isActive ? 1 : 0.88 }}
                     onMouseEnter={() => setHoveredYear(pt.yr)}
-                    onClick={() => setHoveredYear(pt.yr)}
+                    onClick={() => {
+                      setHoveredYear(pt.yr);
+                      setSelectedProjectionYear(`year-${pt.yr}`);
+                    }}
                   >
                     {/* Hover Pillar Highlight */}
                     {isActive && (
@@ -813,142 +843,493 @@ export const RencanaView: React.FC<RencanaViewProps> = ({
         </div>
       </section>
 
-      {/* Complete Milestone Projection Table (Years 1, 3, 5, 10, 17, 20) */}
+      {/* Complete Milestone & Per-Year Projection Section with Soft 3D Dropdown */}
       <section className={`${GLASS_CARD} overflow-hidden`}>
-        <div className="p-6 pb-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        {/* Section Header with 3D Dropdown & Quick Navigation */}
+        <div className="p-6 pb-5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-              Tabel Proyeksi Nilai Per Produk (Tahun ke-1 s/d Tahun ke-20)
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-semibold text-[#0072B2] dark:text-[#38A3E0]">
+                <CalendarClock className="w-3.5 h-3.5" />
+                <span>Simulasi Pertumbuhan Interaktif</span>
+              </span>
+              <span className="text-xs text-slate-400">·</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Step-Up +{plan.stepUpBiennialPct.toFixed(1)}%/2thn
+              </span>
+            </div>
+            <h2 className="mt-1 font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+              {singleYearDetail
+                ? `Rincian Proyeksi: Tahun ke-${singleYearDetail.year} (${singleYearDetail.calendarYear})`
+                : selectedProjectionYear === 'full_range'
+                  ? 'Buku Besar Proyeksi Bertingkat (Tahun 1 s/d 20)'
+                  : 'Tabel Proyeksi Nilai Per Produk (Tahun ke-1 s/d 20)'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Simulasi compounding bulanan dengan kenaikan setoran berkala +{plan.stepUpBiennialPct.toFixed(1)}% setiap 2 tahun mulai Tahun ke-3.
+              {singleYearDetail
+                ? `Rincian setoran bulanan, akumulasi modal, estimasi nilai nominal, dan daya beli riil untuk seluruh 9 pos investasi pada Tahun ke-${singleYearDetail.year}.`
+                : selectedProjectionYear === 'full_range'
+                  ? 'Perjalanan akumulasi portofolio setiap tahun dari tahun ke-1 hingga tahun ke-20 secara berurutan.'
+                  : `Simulasi compounding bulanan dengan kenaikan setoran berkala +${plan.stepUpBiennialPct.toFixed(1)}% setiap 2 tahun mulai Tahun ke-3.`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('projection')}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#0072B2] dark:text-[#38A3E0] hover:underline"
-          >
-            <span>Buka Simulator FIRE Lengkap</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Soft 3D Dropdown Selector */}
+            <div className="relative">
+              <label htmlFor="plan-projection-year-select" className="sr-only">
+                Pilih Periode Proyeksi
+              </label>
+              <div className="relative inline-flex items-center">
+                <select
+                  id="plan-projection-year-select"
+                  value={selectedProjectionYear}
+                  onChange={(e) => setSelectedProjectionYear(e.target.value)}
+                  className="appearance-none rounded-xl border-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3.5 pr-9 py-2 text-xs font-bold text-slate-900 dark:text-slate-100 shadow-[0_3px_0_0_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_3px_0_0_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.08)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0072B2] transition-all hover:border-[#0072B2] dark:hover:border-[#38A3E0]"
+                >
+                  <option value="milestones">
+                    Semua Milestone Utama (Thn 1, 3, 5, 10, 17, 20)
+                  </option>
+                  <option value="full_range">
+                    Tampilkan Tabel Lengkap (Tahun 1 – 20)
+                  </option>
+                  <optgroup label="Pilih Rincian Tahun Tertentu (1 – 25)">
+                    {PLAN_DROPDOWN_YEARS.map((yr) => {
+                      const calYear = currentCalendarYear + yr;
+                      return (
+                        <option key={yr} value={`year-${yr}`}>
+                          Tahun ke-{yr} ({calYear})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                </select>
+                <div className="pointer-events-none absolute right-3 flex items-center text-slate-500 dark:text-slate-400">
+                  <ChevronDown className="w-4 h-4" />
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Link to Proyeksi Tab */}
+            <button
+              type="button"
+              onClick={() => onNavigate('projection')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/40 px-3 py-2 text-xs font-semibold text-[#0072B2] dark:text-[#38A3E0] hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors shadow-sm"
+            >
+              <span>Buka Simulator FIRE Lengkap</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[820px]">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                <th className="py-3 px-4">Instrumen &amp; Platform</th>
-                <th className="py-3 px-3 text-right">Setoran Thn 1</th>
-                <th className="py-3 px-3 text-right">Return</th>
-                {PLAN_MILESTONE_YEARS.map((yr) => (
-                  <th key={yr} className="py-3 px-3 text-right">
-                    Thn {yr}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-              {summary.itemResults.map((row) => (
-                <tr
-                  key={row.item.id}
-                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+        {/* 1. VIEW MODE A: SINGLE YEAR DETAIL (5 Highlight Cards + 9 Instruments Detail Table) */}
+        {singleYearDetail && (
+          <div className="p-6 space-y-6">
+            {/* Quick Year Navigation Switcher */}
+            <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-950/50 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={singleYearDetail.year <= 1}
+                onClick={() => setSelectedProjectionYear(`year-${singleYearDetail.year - 1}`)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Tahun ke-{singleYearDetail.year - 1}</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  Tahun ke-{singleYearDetail.year} ({singleYearDetail.calendarYear})
+                </span>
+                <span className="text-slate-400">·</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProjectionYear('milestones')}
+                  className="text-xs font-semibold text-[#0072B2] dark:text-[#38A3E0] hover:underline"
                 >
-                  <td className="py-3 px-4">
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">
-                      <span className="font-mono text-[#0072B2] dark:text-[#38A3E0] mr-1.5">
-                        {row.item.code}
-                      </span>
-                      {row.item.name}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {row.item.platform} · {row.item.categoryLabel}
-                    </div>
+                  Kembali ke Milestone
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={singleYearDetail.year >= 25}
+                onClick={() => setSelectedProjectionYear(`year-${singleYearDetail.year + 1}`)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              >
+                <span>Tahun ke-{singleYearDetail.year + 1}</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 5 Highlight Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+              {/* Card 1: Setoran Bulanan Aktif */}
+              <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/90 p-4 shadow-sm">
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Setoran Bulanan Aktif
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {formatIDR(singleYearDetail.totalActiveMonthlyIdr)}
+                  <span className="text-xs font-normal text-slate-500">/bln</span>
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Step-Up +
+                  {(
+                    (Math.pow(
+                      1 + Math.max(0, plan.stepUpBiennialPct) / 100,
+                      Math.floor((singleYearDetail.year - 1) / 2)
+                    ) -
+                      1) *
+                    100
+                  ).toFixed(1)}
+                  % dari Thn 1
+                </p>
+              </div>
+
+              {/* Card 2: Akumulasi Modal Disetor */}
+              <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 p-4 shadow-sm">
+                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  Akumulasi Modal Disetor
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-amber-950 dark:text-amber-200 tabular-nums">
+                  {formatIDR(singleYearDetail.totalPrincipalIdr)}
+                </p>
+                <p className="mt-1 text-[11px] text-amber-700/80 dark:text-amber-400">
+                  Total {singleYearDetail.year * 12} bulan setoran
+                </p>
+              </div>
+
+              {/* Card 3: Estimasi Nilai Nominal */}
+              <div className="rounded-xl border border-blue-200/90 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-4 shadow-sm">
+                <p className="text-[11px] font-semibold text-[#0072B2] dark:text-[#38A3E0]">
+                  Estimasi Nilai Nominal
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-[#0072B2] dark:text-[#38A3E0] tabular-nums">
+                  {formatIDR(singleYearDetail.totalNominalIdr)}
+                </p>
+                <p className="mt-1 text-[11px] text-blue-700/80 dark:text-blue-300">
+                  {formatPlanCompactIDR(singleYearDetail.totalNominalIdr)} (compounding)
+                </p>
+              </div>
+
+              {/* Card 4: Keuntungan Majemuk */}
+              <div className="rounded-xl border border-emerald-200/90 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 shadow-sm">
+                <p className="text-[11px] font-semibold text-[#009E73] dark:text-[#28C79B]">
+                  Keuntungan Majemuk
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-[#009E73] dark:text-[#28C79B] tabular-nums">
+                  +{formatIDR(singleYearDetail.totalGainIdr)}
+                </p>
+                <p className="mt-1 text-[11px] font-semibold text-[#009E73] dark:text-[#28C79B]">
+                  ▲ +{singleYearDetail.totalGainPct.toFixed(1)}% dari modal
+                </p>
+              </div>
+
+              {/* Card 5: Daya Beli Riil */}
+              <div className="rounded-xl border border-teal-200/90 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/25 p-4 shadow-sm">
+                <p className="text-[11px] font-semibold text-[#009E73] dark:text-[#28C79B]">
+                  Daya Beli Riil (Inflasi {plan.inflationPct.toFixed(1)}%)
+                </p>
+                <p className="mt-1 font-mono text-lg font-bold text-[#009E73] dark:text-[#28C79B] tabular-nums">
+                  {formatIDR(singleYearDetail.totalRealIdr)}
+                </p>
+                <p className="mt-1 text-[11px] text-teal-700/80 dark:text-teal-300">
+                  {formatPlanCompactIDR(singleYearDetail.totalRealIdr)} ekuivalen hari ini
+                </p>
+              </div>
+            </div>
+
+            {/* 9 Instruments Detail Table for this Year */}
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left border-collapse min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    <th className="py-3 px-4">Instrumen &amp; Platform</th>
+                    <th className="py-3 px-3 text-right">Setoran Thn ke-{singleYearDetail.year}</th>
+                    <th className="py-3 px-3 text-right">CAGR</th>
+                    <th className="py-3 px-3 text-right">Total Modal Pokok</th>
+                    <th className="py-3 px-3 text-right">Estimasi Saldo Nominal</th>
+                    <th className="py-3 px-3 text-right">Daya Beli Riil</th>
+                    <th className="py-3 px-3 text-right">Porsi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  {singleYearDetail.items.map((row) => (
+                    <tr
+                      key={row.item.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          <span className="font-mono text-[#0072B2] dark:text-[#38A3E0] mr-1.5">
+                            {row.item.code}
+                          </span>
+                          {row.item.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {row.item.platform} · {row.item.categoryLabel}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {formatIDR(row.activeMonthlyDepositIdr)}/bln
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {row.item.assumedCagrPct.toFixed(1)}%
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-amber-800 dark:text-amber-300">
+                        {formatIDR(row.principalIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#0072B2] dark:text-[#38A3E0]">
+                        {formatIDR(row.nominalIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#009E73] dark:text-[#28C79B]">
+                        {formatIDR(row.realIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-medium text-slate-700 dark:text-slate-300">
+                        {row.sharePct.toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold bg-slate-50/80 dark:bg-slate-950/70">
+                  <tr>
+                    <td className="py-3.5 px-4 text-slate-900 dark:text-slate-100">
+                      TOTAL TAHUN KE-{singleYearDetail.year} ({singleYearDetail.calendarYear})
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatIDR(singleYearDetail.totalActiveMonthlyIdr)}/bln
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      —
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-amber-800 dark:text-amber-300">
+                      {formatIDR(singleYearDetail.totalPrincipalIdr)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#0072B2] dark:text-[#38A3E0]">
+                      {formatIDR(singleYearDetail.totalNominalIdr)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#009E73] dark:text-[#28C79B]">
+                      {formatIDR(singleYearDetail.totalRealIdr)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                      100.0%
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 2. VIEW MODE B: SEQUENTIAL FULL 1 - 20 YEARS LEDGER */}
+        {selectedProjectionYear === 'full_range' && (
+          <div className="p-6">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left border-collapse min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                    <th className="py-3 px-4">Tahun (Kalender)</th>
+                    <th className="py-3 px-3 text-right">Setoran / Bulan</th>
+                    <th className="py-3 px-3 text-right">Total Modal Pokok</th>
+                    <th className="py-3 px-3 text-right">Nilai Nominal Portofolio</th>
+                    <th className="py-3 px-3 text-right">Keuntungan Majemuk</th>
+                    <th className="py-3 px-3 text-right">Daya Beli Riil</th>
+                    <th className="py-3 px-3 text-center">Rincian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  {sequentialYearRows.map((row) => (
+                    <tr
+                      key={row.year}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
+                        Tahun ke-{row.year}{' '}
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                          ({row.calendarYear})
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {formatIDR(row.activeMonthlyIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-amber-800 dark:text-amber-300">
+                        {formatIDR(row.principalIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#0072B2] dark:text-[#38A3E0]">
+                        {formatIDR(row.nominalIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[#009E73] dark:text-[#28C79B]">
+                        +{formatIDR(row.gainIdr)}{' '}
+                        <span className="text-[11px] font-semibold ml-1">
+                          (+{row.gainPct.toFixed(0)}%)
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-medium text-teal-700 dark:text-teal-300">
+                        {formatIDR(row.realIdr)}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProjectionYear(`year-${row.year}`)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-[#0072B2] dark:text-[#38A3E0] hover:bg-blue-50 dark:hover:bg-blue-950/50 border border-blue-200 dark:border-blue-900/60"
+                        >
+                          <span>Buka</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 3. VIEW MODE C: DEFAULT ALL MAIN MILESTONES (Years 1, 3, 5, 10, 17, 20) */}
+        {selectedProjectionYear === 'milestones' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[820px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  <th className="py-3 px-4">Instrumen &amp; Platform</th>
+                  <th className="py-3 px-3 text-right">Setoran Thn 1</th>
+                  <th className="py-3 px-3 text-right">Return</th>
+                  {PLAN_MILESTONE_YEARS.map((yr) => (
+                    <th key={yr} className="py-3 px-3 text-right">
+                      Thn {yr}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                {summary.itemResults.map((row) => (
+                  <tr
+                    key={row.item.id}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        <span className="font-mono text-[#0072B2] dark:text-[#38A3E0] mr-1.5">
+                          {row.item.code}
+                        </span>
+                        {row.item.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {row.item.platform} · {row.item.categoryLabel}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {formatIDR(row.item.monthlyAmountIdr)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {row.item.assumedCagrPct.toFixed(1)}%
+                    </td>
+                    {PLAN_MILESTONE_YEARS.map((yr) => {
+                      const val = row.milestonesNominal[yr] ?? 0;
+                      return (
+                        <td
+                          key={yr}
+                          title={formatIDR(val)}
+                          className="py-3 px-3 text-right font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200"
+                        >
+                          {formatPlanCompactIDR(val)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-200 dark:border-slate-700 text-xs">
+                <tr className="bg-sky-50/70 dark:bg-sky-950/30 font-bold">
+                  <td className="py-3.5 px-4 text-slate-900 dark:text-slate-100">
+                    TOTAL NILAI NOMINAL
                   </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {formatIDR(row.item.monthlyAmountIdr)}
+                  <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatIDR(summary.year1MonthlyTotalIdr)}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {row.item.assumedCagrPct.toFixed(1)}%
+                  <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    —
                   </td>
                   {PLAN_MILESTONE_YEARS.map((yr) => {
-                    const val = row.milestonesNominal[yr] ?? 0;
+                    const val = summary.totalsNominal[yr] ?? 0;
                     return (
                       <td
                         key={yr}
                         title={formatIDR(val)}
-                        className="py-3 px-3 text-right font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200"
+                        className="py-3.5 px-3 text-right font-mono tabular-nums cursor-pointer hover:underline"
+                        style={{ color: PLAN_PALETTE.nominal }}
+                        onClick={() => setSelectedProjectionYear(`year-${yr}`)}
                       >
                         {formatPlanCompactIDR(val)}
                       </td>
                     );
                   })}
                 </tr>
-              ))}
-            </tbody>
-            <tfoot className="border-t-2 border-slate-200 dark:border-slate-700 text-xs">
-              <tr className="bg-sky-50/70 dark:bg-sky-950/30 font-bold">
-                <td className="py-3.5 px-4 text-slate-900 dark:text-slate-100">
-                  TOTAL NILAI NOMINAL
-                </td>
-                <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                  {formatIDR(summary.year1MonthlyTotalIdr)}
-                </td>
-                <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  —
-                </td>
-                {PLAN_MILESTONE_YEARS.map((yr) => {
-                  const val = summary.totalsNominal[yr] ?? 0;
-                  return (
-                    <td
-                      key={yr}
-                      title={formatIDR(val)}
-                      className="py-3.5 px-3 text-right font-mono tabular-nums"
-                      style={{ color: PLAN_PALETTE.nominal }}
-                    >
-                      {formatPlanCompactIDR(val)}
-                    </td>
-                  );
-                })}
-              </tr>
-              <tr className="bg-emerald-50/70 dark:bg-emerald-950/30 font-bold">
-                <td colSpan={3} className="py-3.5 px-4 text-slate-900 dark:text-slate-100">
-                  DAYA BELI RIIL (Setelah Inflasi {plan.inflationPct.toFixed(1)}%/Thn)
-                </td>
-                {PLAN_MILESTONE_YEARS.map((yr) => {
-                  const val = summary.totalsReal[yr] ?? 0;
-                  return (
-                    <td
-                      key={yr}
-                      title={formatIDR(val)}
-                      className="py-3.5 px-3 text-right font-mono tabular-nums"
-                      style={{ color: PLAN_PALETTE.real }}
-                    >
-                      {formatPlanCompactIDR(val)}
-                    </td>
-                  );
-                })}
-              </tr>
-              <tr className="bg-slate-50/80 dark:bg-slate-950/60 text-[11px] text-slate-600 dark:text-slate-400">
-                <td colSpan={3} className="py-2.5 px-4">
-                  Total Akumulasi Modal Disetor (Pokok)
-                </td>
-                {PLAN_MILESTONE_YEARS.map((yr) => {
-                  const val = summary.totalsPrincipal[yr] ?? 0;
-                  return (
-                    <td
-                      key={yr}
-                      title={formatIDR(val)}
-                      className="py-2.5 px-3 text-right font-mono tabular-nums"
-                    >
-                      {formatPlanCompactIDR(val)}
-                    </td>
-                  );
-                })}
-              </tr>
-            </tfoot>
-          </table>
+                <tr className="bg-emerald-50/70 dark:bg-emerald-950/30 font-bold">
+                  <td colSpan={3} className="py-3.5 px-4 text-slate-900 dark:text-slate-100">
+                    DAYA BELI RIIL (Setelah Inflasi {plan.inflationPct.toFixed(1)}%/Thn)
+                  </td>
+                  {PLAN_MILESTONE_YEARS.map((yr) => {
+                    const val = summary.totalsReal[yr] ?? 0;
+                    return (
+                      <td
+                        key={yr}
+                        title={formatIDR(val)}
+                        className="py-3.5 px-3 text-right font-mono tabular-nums"
+                        style={{ color: PLAN_PALETTE.real }}
+                      >
+                        {formatPlanCompactIDR(val)}
+                      </td>
+                    );
+                  })}
+                </tr>
+                <tr className="bg-slate-50/80 dark:bg-slate-950/60 text-[11px] text-slate-600 dark:text-slate-400">
+                  <td colSpan={3} className="py-2.5 px-4">
+                    Total Akumulasi Modal Disetor (Pokok)
+                  </td>
+                  {PLAN_MILESTONE_YEARS.map((yr) => {
+                    const val = summary.totalsPrincipal[yr] ?? 0;
+                    return (
+                      <td
+                        key={yr}
+                        title={formatIDR(val)}
+                        className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-800 dark:text-amber-300"
+                      >
+                        {formatPlanCompactIDR(val)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Sync Card to Proyeksi Tab */}
+      <section className={`${GLASS_CARD} p-5 border-l-4 border-l-[#0072B2] flex flex-wrap items-center justify-between gap-4`}>
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#0072B2] dark:text-[#38A3E0] mt-0.5">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+              Sinkronisasi Rencana DCA Rutin &amp; Simulator Proyeksi Lengkap
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 max-w-2xl">
+              Rencana ini memfokuskan alokasi bulanan Rp 1.500.000 (9 pos Syariah). Untuk menggabungkan seluruh portofolio Anda saat ini (termasuk saldo awal portofolio yang sudah ada, saham individual, emas, dan valas) ke dalam proyeksi FIRE multi-dekade, buka tab <strong>Proyeksi</strong>.
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('projection')}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#0072B2] hover:bg-[#005E94] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_3px_0_0_#004A73] active:translate-y-[2px] active:shadow-none transition-all whitespace-nowrap"
+        >
+          <span>Buka Tab Proyeksi</span>
+          <ArrowUpRight className="w-4 h-4" />
+        </button>
       </section>
     </div>
   );

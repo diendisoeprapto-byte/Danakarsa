@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowUpRight, Download, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import { AssetClass, FinanceAppState, ProjectionConfig } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
@@ -247,6 +247,39 @@ export const ProjectionView: React.FC<ProjectionViewProps> = ({
 
   return (
     <div className="space-y-8">
+      {/* Synchronization Banner to Rencana (DCA Rp 1.5M/mo 9 pos Syariah) */}
+      {onNavigate && (
+        <section className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-emerald-50/60 dark:from-blue-950/40 dark:via-indigo-950/30 dark:to-emerald-950/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 text-[#0072B2] dark:text-[#38A3E0] shadow-sm mt-0.5">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-[#0072B2] dark:text-[#38A3E0] uppercase tracking-wider">
+                  Rencana Rutin Syariah Terhubung
+                </span>
+                <span className="text-xs text-slate-400">·</span>
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  Rp 1.500.000 / Bulan (+4%/2thn)
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200 max-w-2xl">
+                Tersedia modul <strong>Rencana Investasi 9 Pos Syariah</strong> (RDPU Bibit &amp; BSI, RDPO, RDPT, Sukuk, Saham ID/US, Emas &amp; Valas). Anda dapat memeriksa simulasi per tahun ke-1 hingga ke-25 serta mengeksekusi pembelian bulanan.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('plan')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0072B2] hover:bg-[#005E94] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_3px_0_0_#004A73] active:translate-y-[2px] active:shadow-none transition-all whitespace-nowrap"
+          >
+            <span>Buka Rencana Rutin Syariah</span>
+            <ArrowUpRight className="w-4 h-4" />
+          </button>
+        </section>
+      )}
+
       {/* Top Header & Horizon Controls */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">

@@ -1955,3 +1955,130 @@ export function calculateInvestmentPlanSummary(
   };
 }
 
+export const PLAN_DROPDOWN_YEARS = Array.from({ length: 25 }, (_, i) => i + 1);
+
+export interface PlanSpecificYearItem {
+  item: InvestmentPlanItem;
+  activeMonthlyDepositIdr: number;
+  principalIdr: number;
+  nominalIdr: number;
+  realIdr: number;
+  gainIdr: number;
+  sharePct: number;
+}
+
+export interface PlanSpecificYearDetail {
+  year: number;
+  calendarYear: number;
+  totalActiveMonthlyIdr: number;
+  totalPrincipalIdr: number;
+  totalNominalIdr: number;
+  totalRealIdr: number;
+  totalGainIdr: number;
+  totalGainPct: number;
+  items: PlanSpecificYearItem[];
+}
+
+export interface PlanSequentialYearRow {
+  year: number;
+  calendarYear: number;
+  activeMonthlyIdr: number;
+  principalIdr: number;
+  nominalIdr: number;
+  realIdr: number;
+  gainIdr: number;
+  gainPct: number;
+}
+
+export function calculatePlanYearDetails(
+  plan: InvestmentPlanConfig,
+  year: number,
+  baseCalendarYear = new Date().getFullYear()
+): PlanSpecificYearDetail {
+  const safeYear = Math.max(1, Math.min(50, Math.floor(year)));
+  const infl = Math.max(0, plan.inflationPct) / 100;
+  const calendarYear = baseCalendarYear + safeYear;
+
+  let totalActiveMonthlyIdr = 0;
+  let totalPrincipalIdr = 0;
+  let totalNominalIdr = 0;
+
+  const preItems = plan.items.map((item) => {
+    const activeMonthlyDepositIdr = getActiveMonthlyDepositForYear(
+      item.monthlyAmountIdr,
+      plan.stepUpBiennialPct,
+      safeYear
+    );
+    const principalIdr = principalBiennialMonthly(
+      item.monthlyAmountIdr,
+      plan.stepUpBiennialPct,
+      safeYear
+    );
+    const nominalIdr = fvBiennialMonthly(
+      item.monthlyAmountIdr,
+      item.assumedCagrPct,
+      plan.stepUpBiennialPct,
+      safeYear
+    );
+    const realIdr = nominalIdr / Math.pow(1 + infl, safeYear);
+    const gainIdr = Math.max(0, nominalIdr - principalIdr);
+
+    totalActiveMonthlyIdr += activeMonthlyDepositIdr;
+    totalPrincipalIdr += principalIdr;
+    totalNominalIdr += nominalIdr;
+
+    return {
+      item,
+      activeMonthlyDepositIdr,
+      principalIdr,
+      nominalIdr,
+      realIdr,
+      gainIdr,
+    };
+  });
+
+  const totalRealIdr = totalNominalIdr / Math.pow(1 + infl, safeYear);
+  const totalGainIdr = Math.max(0, totalNominalIdr - totalPrincipalIdr);
+  const totalGainPct = totalPrincipalIdr > 0 ? (totalGainIdr / totalPrincipalIdr) * 100 : 0;
+
+  const items: PlanSpecificYearItem[] = preItems.map((pi) => ({
+    ...pi,
+    sharePct: totalNominalIdr > 0 ? (pi.nominalIdr / totalNominalIdr) * 100 : 0,
+  }));
+
+  return {
+    year: safeYear,
+    calendarYear,
+    totalActiveMonthlyIdr,
+    totalPrincipalIdr,
+    totalNominalIdr,
+    totalRealIdr,
+    totalGainIdr,
+    totalGainPct,
+    items,
+  };
+}
+
+export function calculatePlanSequentialYears(
+  plan: InvestmentPlanConfig,
+  maxYears = 20,
+  baseCalendarYear = new Date().getFullYear()
+): PlanSequentialYearRow[] {
+  const rows: PlanSequentialYearRow[] = [];
+  for (let yr = 1; yr <= maxYears; yr++) {
+    const detail = calculatePlanYearDetails(plan, yr, baseCalendarYear);
+    rows.push({
+      year: yr,
+      calendarYear: detail.calendarYear,
+      activeMonthlyIdr: detail.totalActiveMonthlyIdr,
+      principalIdr: detail.totalPrincipalIdr,
+      nominalIdr: detail.totalNominalIdr,
+      realIdr: detail.totalRealIdr,
+      gainIdr: detail.totalGainIdr,
+      gainPct: detail.totalGainPct,
+    });
+  }
+  return rows;
+}
+
+
