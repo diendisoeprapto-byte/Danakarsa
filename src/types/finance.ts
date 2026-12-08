@@ -46,6 +46,9 @@ export interface InvestmentHolding {
   lastSyncedAt?: string;
   maturityDate?: string;
   couponRate?: number;
+  availableUnits?: number;
+  blockedUnits?: number;
+  blockedNote?: string;
 }
 
 export type TransactionType =
@@ -93,12 +96,20 @@ export interface AssetFormSubmitPayload {
   note?: string;
   googleSymbol?: string;
   sourceUrl?: string;
+  availableUnits?: number;
+  blockedUnits?: number;
+  blockedNote?: string;
 }
 
 export interface MarketAssumptions {
   usdIdrRate: number;
   sgdIdrRate: number;
   sarIdrRate: number;
+  bsiUsdBuyRateIdr?: number;
+  bsiUsdSellRateIdr?: number;
+  bsiSgdBuyRateIdr?: number;
+  bsiSgdSellRateIdr?: number;
+  bsiFxManualOverride?: boolean;
   goldAntamBuybackPriceIdr: number;
   goldAntamRetailPriceIdr: number;
   eGoldBsiBuybackPriceIdr: number;
@@ -134,6 +145,29 @@ export interface ProjectionConfig {
   customAllocationPct: Record<AssetClass, number>;
 }
 
+export interface InvestmentPlanItem {
+  id: string;
+  code: string;
+  name: string;
+  platform: string;
+  categoryLabel: string;
+  assetClass: AssetClass;
+  ticker: string;
+  productFullName: string;
+  currency: CurrencyCode;
+  unitLabel: InvestmentHolding['unitLabel'];
+  monthlyAmountIdr: number;
+  assumedCagrPct: number;
+  defaultDividendYieldPct: number;
+}
+
+export interface InvestmentPlanConfig {
+  stepUpBiennialPct: number;
+  inflationPct: number;
+  activePlanYear: number;
+  items: InvestmentPlanItem[];
+}
+
 export interface FinanceAppState {
   wallets: WalletAccount[];
   holdings: InvestmentHolding[];
@@ -141,6 +175,7 @@ export interface FinanceAppState {
   market: MarketAssumptions;
   projection: ProjectionConfig;
   taxSettings?: TaxSettings;
+  investmentPlan?: InvestmentPlanConfig;
 }
 
 export interface ProjectionYearPoint {

@@ -171,7 +171,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const wantsMonthly = (calcIncome * calcWantsPct) / 100;
   const investMonthly = (calcIncome * calcInvestPct) / 100;
   const idealEmergencyFund = needsMonthly * calcTargetMonths;
-  const emergencyGap = Math.max(0, idealEmergencyFund - emergencyCashIdr);
+  const emergencyGap = Math.max(0, idealEmergencyFund - portfolioTotals.totalEmergencyFundIdr);
 
   return (
     <div className="space-y-8">

@@ -86,6 +86,11 @@ service cloud.firestore {
         && (!('usdIdrRate' in market) || (market.usdIdrRate is number && market.usdIdrRate > 0 && market.usdIdrRate <= 1000000))
         && (!('sgdIdrRate' in market) || (market.sgdIdrRate is number && market.sgdIdrRate > 0 && market.sgdIdrRate <= 1000000))
         && (!('sarIdrRate' in market) || (market.sarIdrRate is number && market.sarIdrRate > 0 && market.sarIdrRate <= 1000000))
+        && (!('bsiUsdBuyRateIdr' in market) || (market.bsiUsdBuyRateIdr is number && market.bsiUsdBuyRateIdr > 0 && market.bsiUsdBuyRateIdr <= 1000000))
+        && (!('bsiUsdSellRateIdr' in market) || (market.bsiUsdSellRateIdr is number && market.bsiUsdSellRateIdr > 0 && market.bsiUsdSellRateIdr <= 1000000))
+        && (!('bsiSgdBuyRateIdr' in market) || (market.bsiSgdBuyRateIdr is number && market.bsiSgdBuyRateIdr > 0 && market.bsiSgdBuyRateIdr <= 1000000))
+        && (!('bsiSgdSellRateIdr' in market) || (market.bsiSgdSellRateIdr is number && market.bsiSgdSellRateIdr > 0 && market.bsiSgdSellRateIdr <= 1000000))
+        && (!('bsiFxManualOverride' in market) || market.bsiFxManualOverride is bool)
         && (!('goldAntamBuybackPriceIdr' in market) || (market.goldAntamBuybackPriceIdr is number && market.goldAntamBuybackPriceIdr > 0 && market.goldAntamBuybackPriceIdr <= 100000000))
         && (!('goldAntamRetailPriceIdr' in market) || (market.goldAntamRetailPriceIdr is number && market.goldAntamRetailPriceIdr > 0 && market.goldAntamRetailPriceIdr <= 100000000))
         && (!('eGoldBsiBuybackPriceIdr' in market) || (market.eGoldBsiBuybackPriceIdr is number && market.eGoldBsiBuybackPriceIdr > 0 && market.eGoldBsiBuybackPriceIdr <= 100000000))
@@ -129,6 +134,23 @@ service cloud.firestore {
         && (!('goldHasNpwp' in t) || t.goldHasNpwp is bool);
     }
 
+    function isValidInvestmentPlanMap(plan) {
+      return plan is map
+        && (!('stepUpBiennialPct' in plan) || (plan.stepUpBiennialPct is number && plan.stepUpBiennialPct >= 0 && plan.stepUpBiennialPct <= 100))
+        && (!('inflationPct' in plan) || (plan.inflationPct is number && plan.inflationPct >= 0 && plan.inflationPct <= 50))
+        && (!('activePlanYear' in plan) || (plan.activePlanYear is number && plan.activePlanYear >= 1 && plan.activePlanYear <= 50))
+        && plan.items is list
+        && plan.items.size() >= 1
+        && plan.items.size() <= 20
+        && plan.items[0] is map
+        && plan.items[0].id is string
+        && plan.items[0].monthlyAmountIdr is number
+        && plan.items[0].monthlyAmountIdr >= 0
+        && plan.items[0].assumedCagrPct is number
+        && plan.items[0].assumedCagrPct >= -100
+        && plan.items[0].assumedCagrPct <= 200;
+    }
+
     function isValidFinanceConfig(data) {
       return (!('ownerId' in data) || (isValidId(data.ownerId) && data.ownerId == request.auth.uid))
         && (!('userId' in data) || (isValidId(data.userId) && data.userId == request.auth.uid))
@@ -136,6 +158,7 @@ service cloud.firestore {
         && (!('market' in data) || isValidMarketMap(data.market))
         && (!('projection' in data) || isValidProjectionMap(data.projection))
         && (!('taxSettings' in data) || isValidTaxSettingsMap(data.taxSettings))
+        && (!('investmentPlan' in data) || isValidInvestmentPlanMap(data.investmentPlan))
         && (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is string)
         && data.updatedAt is timestamp;
     }
@@ -161,6 +184,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
+          'availableUnits', 'blockedUnits', 'blockedNote',
           'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr', 'dividendYield',
           'firstPurchasedAt', 'couponRate', 'maturityDate', 'priceUpdatedDate',
           'googleSymbol', 'dayChange', 'dayChangePct', 'priceSource', 'sourceUrl', 'lastSyncedAt',
@@ -173,6 +197,9 @@ service cloud.firestore {
         && isValidAssetClass(data.assetClass)
         && isValidCurrency(data.currency)
         && data.units is number && data.units >= 0 && data.units <= 100000000000
+        && (!('availableUnits' in data) || (data.availableUnits is number && data.availableUnits >= 0 && data.availableUnits <= 100000000000))
+        && (!('blockedUnits' in data) || (data.blockedUnits is number && data.blockedUnits >= 0 && data.blockedUnits <= 100000000000))
+        && (!('blockedNote' in data) || (data.blockedNote is string && data.blockedNote.size() <= 200))
         && data.unitLabel in ['lembar', 'lot', 'unit', 'gram', 'share']
         && data.avgBuyPrice is number && data.avgBuyPrice >= 0 && data.avgBuyPrice <= 10000000000
         && data.currentPrice is number && data.currentPrice >= 0 && data.currentPrice <= 10000000000
@@ -260,7 +287,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'ownerId', 'userId', 'uid', 'id', 'seeded',
-            'market', 'projection', 'taxSettings', 'updatedAt'
+            'market', 'projection', 'taxSettings', 'investmentPlan', 'updatedAt'
           ]);
         allow delete: if false;
       }
@@ -312,17 +339,19 @@ service cloud.firestore {
               'currentPrice', 'priceSource', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'units', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+              'units', 'availableUnits', 'blockedUnits', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'units', 'avgBuyPrice', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
+              'units', 'availableUnits', 'blockedUnits', 'blockedNote', 'avgBuyPrice', 'currentPrice', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'units', 'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr',
+              'units', 'availableUnits', 'blockedUnits', 'blockedNote',
+              'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr',
               'dividendYield', 'firstPurchasedAt', 'priceUpdatedDate', 'updatedAt'
             ]) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
               'ticker', 'name', 'assetClass', 'currency', 'units', 'unitLabel',
+              'availableUnits', 'blockedUnits', 'blockedNote',
               'avgBuyPrice', 'currentPrice', 'expectedCagr', 'historicalCagr',
               'dividendYield', 'firstPurchasedAt', 'googleSymbol', 'sourceUrl',
               'priceUpdatedDate', 'updatedAt'

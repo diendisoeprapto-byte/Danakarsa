@@ -12,10 +12,16 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OverviewView } from './components/OverviewView';
 import { ProjectionView } from './components/ProjectionView';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { TransactionModal, TransactionSubmitPayload } from './components/TransactionModal';
+import { RencanaView } from './components/RencanaView';
+import {
+  PlanExecutionPreset,
+  TransactionModal,
+  TransactionSubmitPayload,
+} from './components/TransactionModal';
 import { WalletView } from './components/WalletView';
 import {
   DEFAULT_FINANCE_STATE,
+  DEFAULT_INVESTMENT_PLAN,
   loadFinanceState,
   saveFinanceState,
   STORAGE_KEY,
@@ -32,12 +38,14 @@ import {
   ensureUserDocument,
   initializeEmptyCloudWallet,
   replaceCloudPortfolioState,
+  saveCloudInvestmentPlan,
   saveCloudMarketSettings,
   saveCloudProjection,
   saveCloudTaxSettings,
   seedStarterCloudPortfolio,
   subscribeUserFinanceData,
   syncCloudMarketQuotes,
+  syncCloudMutualFundDefaults,
   updateCloudHoldingPrice,
   updateCloudTransactionMeta,
   updateCloudWalletBalance,
@@ -49,13 +57,21 @@ import {
 } from './services/googleFinanceClient';
 import { fetchLiveForexRates, saveCachedForexRates } from './services/forexClient';
 import { AssetFormModal } from './components/AssetFormModal';
-import { ASSET_CLASS_MAP, toIDR } from './utils/financeMath';
+import {
+  ASSET_CLASS_MAP,
+  deriveBsiFxRates,
+  getValasBalanceBreakdown,
+  getValasSellRateIdr,
+  toIDR,
+} from './utils/financeMath';
 import {
   AssetClass,
   AssetFormSubmitPayload,
   CurrencyCode,
   FinanceAppState,
   InvestmentHolding,
+  InvestmentPlanConfig,
+  InvestmentPlanItem,
   MarketAssumptions,
   ProjectionConfig,
   TaxSettings,
@@ -71,6 +87,7 @@ const EMPTY_CLOUD_STATE: FinanceAppState = {
   market: DEFAULT_FINANCE_STATE.market,
   projection: DEFAULT_FINANCE_STATE.projection,
   taxSettings: DEFAULT_FINANCE_STATE.taxSettings,
+  investmentPlan: DEFAULT_INVESTMENT_PLAN,
 };
 
 export default function App() {
@@ -105,14 +122,18 @@ export default function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Debounce timer for projection slider saves in Cloud mode
+  // Debounce timers for projection & investment plan saves in Cloud mode
   const projectionDebounceRef = useRef<number | null>(null);
+  const planDebounceRef = useRef<number | null>(null);
 
   // Modals
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txInitialType, setTxInitialType] = useState<TransactionType>('buy_investment');
   const [txPresetAssetClass, setTxPresetAssetClass] = useState<AssetClass | undefined>(undefined);
   const [txPresetHoldingId, setTxPresetHoldingId] = useState<string | undefined>(undefined);
+  const [txPresetPlanExecution, setTxPresetPlanExecution] = useState<
+    PlanExecutionPreset | undefined
+  >(undefined);
   const [assetModalOpen, setAssetModalOpen] = useState(false);
   const [assetPresetClass, setAssetPresetClass] = useState<AssetClass | undefined>(undefined);
   const [assetPresetHolding, setAssetPresetHolding] = useState<InvestmentHolding | undefined>(undefined);
@@ -180,10 +201,10 @@ export default function App() {
       .then(() => {
         if (!active) return;
         unsubFirestore = subscribeUserFinanceData(cloudUid, {
-          onConfig: ({ market, projection, taxSettings, seeded }) => {
+          onConfig: ({ market, projection, taxSettings, investmentPlan, seeded }) => {
             if (!active) return;
             setCloudSeeded(seeded);
-            setState((prev) => ({ ...prev, market, projection, taxSettings }));
+            setState((prev) => ({ ...prev, market, projection, taxSettings, investmentPlan }));
             setCloudLoading(false);
           },
           onWallets: (wallets) => {
@@ -217,6 +238,9 @@ export default function App() {
       if (projectionDebounceRef.current) {
         window.clearTimeout(projectionDebounceRef.current);
       }
+      if (planDebounceRef.current) {
+        window.clearTimeout(planDebounceRef.current);
+      }
     };
   }, [authReady, cloudUid, firebaseUser]);
 
@@ -240,6 +264,22 @@ export default function App() {
     }
   }, [cloudUid, cloudLoading, state.wallets]);
 
+  // One-time sync of active RDPU/RDPT/RDPO names & latest 4-decimal NAVs in Cloud mode
+  const syncedNavUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!cloudUid || cloudLoading || !holdingsLoadedFromCloud || state.holdings.length === 0) {
+      return;
+    }
+    const cloudNavFlag = `sarah_mutual_fund_nav_cloud_${cloudUid}_202612_v1`;
+    if (syncedNavUidRef.current === cloudUid || localStorage.getItem(cloudNavFlag) === '1') {
+      syncedNavUidRef.current = cloudUid;
+      return;
+    }
+    syncedNavUidRef.current = cloudUid;
+    localStorage.setItem(cloudNavFlag, '1');
+    void syncCloudMutualFundDefaults(cloudUid, state.holdings);
+  }, [cloudUid, cloudLoading, holdingsLoadedFromCloud, state.holdings]);
+
   const getFreshToken = useCallback(async (): Promise<string | null> => {
     if (firebaseUser) {
       try {
@@ -253,122 +293,172 @@ export default function App() {
     return localAuthToken;
   }, [firebaseUser, firebaseIdToken, localAuthToken]);
 
-  const syncMarketQuotes = useCallback(async () => {
-    if (cloudUid && (!holdingsLoadedFromCloud || cloudLoading)) return;
-    const token = await getFreshToken();
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setSyncError('Sedang offline — menggunakan kurs dan harga terakhir yang tersimpan.');
-      return;
-    }
+  const syncMarketQuotes = useCallback(
+    async (isManual = false) => {
+      if (cloudUid && (!holdingsLoadedFromCloud || cloudLoading)) return;
+      const token = await getFreshToken();
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncError('Sedang offline — menggunakan kurs dan harga terakhir yang tersimpan.');
+        return;
+      }
 
-    const currentHoldings = stateRef.current.holdings;
-    setIsSyncingMarket(true);
-    setSyncError('');
-    try {
-      const [forexResult, quotesResponse] = await Promise.allSettled([
-        fetchLiveForexRates(),
-        token && currentHoldings.length > 0
-          ? fetchBatchGoogleQuotes(currentHoldings, token)
-          : Promise.resolve(null),
-      ]);
+      const currentHoldings = stateRef.current.holdings;
+      setIsSyncingMarket(true);
+      setSyncError('');
+      try {
+        const [forexResult, quotesResponse] = await Promise.allSettled([
+          fetchLiveForexRates(),
+          token && currentHoldings.length > 0
+            ? fetchBatchGoogleQuotes(currentHoldings, token)
+            : Promise.resolve(null),
+        ]);
 
-      const fxData = forexResult.status === 'fulfilled' ? forexResult.value : null;
-      const quotesData =
-        quotesResponse.status === 'fulfilled' && quotesResponse.value ? quotesResponse.value : null;
+        const fxData = forexResult.status === 'fulfilled' ? forexResult.value : null;
+        const quotesData =
+          quotesResponse.status === 'fulfilled' && quotesResponse.value ? quotesResponse.value : null;
 
-      const currentMarket = stateRef.current.market;
-      const today = new Date().toISOString().slice(0, 10);
-      const nowIso = new Date().toISOString();
+        const currentMarket = stateRef.current.market;
+        const today = new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
 
-      const nextMarket: MarketAssumptions = {
-        ...currentMarket,
-        usdIdrRate: fxData?.usdIdrRate ?? quotesData?.usdIdrRate ?? currentMarket.usdIdrRate,
-        sgdIdrRate: fxData?.sgdIdrRate ?? currentMarket.sgdIdrRate,
-        sarIdrRate: fxData?.sarIdrRate ?? currentMarket.sarIdrRate,
-        fxSource: fxData?.sourceLabel ?? currentMarket.fxSource,
-        fxSyncedAt: fxData?.fetchedAt ?? currentMarket.fxSyncedAt ?? nowIso,
-        goldPricePerGramIdr: quotesData?.goldPricePerGramIdr ?? currentMarket.goldPricePerGramIdr,
-        lastSyncedAt: quotesData?.fetchedAt ?? nowIso,
-      };
+        const nextUsd = fxData?.usdIdrRate ?? quotesData?.usdIdrRate ?? currentMarket.usdIdrRate;
+        const nextSgd = fxData?.sgdIdrRate ?? currentMarket.sgdIdrRate;
+        const nextSar = fxData?.sarIdrRate ?? currentMarket.sarIdrRate;
 
-      const cachedMetrics = getCachedAssetMetricsMap();
-      if (cloudUid) {
-        const liveHoldingIds = new Set(stateRef.current.holdings.map((h) => h.id));
-        const changedHoldings = quotesData?.quotes
-          ? currentHoldings
-              .filter((h) => liveHoldingIds.has(h.id))
-              .map((h) => {
-                const quote = quotesData.quotes[h.id];
-                const cached = cachedMetrics[h.ticker.toUpperCase()];
-                if (!quote) return null;
+        const preserveManualBsi = !isManual && Boolean(currentMarket.bsiFxManualOverride);
+        const derivedBsi = deriveBsiFxRates(nextUsd, nextSgd);
+
+        const nextMarket: MarketAssumptions = {
+          ...currentMarket,
+          usdIdrRate: nextUsd,
+          sgdIdrRate: nextSgd,
+          sarIdrRate: nextSar,
+          bsiUsdBuyRateIdr:
+            preserveManualBsi && currentMarket.bsiUsdBuyRateIdr
+              ? currentMarket.bsiUsdBuyRateIdr
+              : derivedBsi.bsiUsdBuyRateIdr,
+          bsiUsdSellRateIdr:
+            preserveManualBsi && currentMarket.bsiUsdSellRateIdr
+              ? currentMarket.bsiUsdSellRateIdr
+              : derivedBsi.bsiUsdSellRateIdr,
+          bsiSgdBuyRateIdr:
+            preserveManualBsi && currentMarket.bsiSgdBuyRateIdr
+              ? currentMarket.bsiSgdBuyRateIdr
+              : derivedBsi.bsiSgdBuyRateIdr,
+          bsiSgdSellRateIdr:
+            preserveManualBsi && currentMarket.bsiSgdSellRateIdr
+              ? currentMarket.bsiSgdSellRateIdr
+              : derivedBsi.bsiSgdSellRateIdr,
+          bsiFxManualOverride: preserveManualBsi,
+          fxSource: fxData?.sourceLabel ?? currentMarket.fxSource,
+          fxSyncedAt: fxData?.fetchedAt ?? currentMarket.fxSyncedAt ?? nowIso,
+          goldPricePerGramIdr: quotesData?.goldPricePerGramIdr ?? currentMarket.goldPricePerGramIdr,
+          lastSyncedAt: quotesData?.fetchedAt ?? nowIso,
+        };
+
+        const cachedMetrics = getCachedAssetMetricsMap();
+        if (cloudUid) {
+          const liveHoldingIds = new Set(stateRef.current.holdings.map((h) => h.id));
+          const changedHoldings = currentHoldings
+            .filter((h) => liveHoldingIds.has(h.id))
+            .map((h) => {
+              if (h.assetClass === 'valas') {
+                const sellRate = getValasSellRateIdr(h.currency, nextMarket);
                 return {
                   id: h.id,
-                  currentPrice: quote.price,
-                  googleSymbol: quote.googleSymbol,
-                  dayChange: quote.change,
-                  dayChangePct: quote.changePct,
-                  dividendYield: quote.dividendYield ?? cached?.dividendYield ?? h.dividendYield,
-                  historicalCagr: quote.historicalCagr ?? cached?.historicalCagr ?? h.historicalCagr,
-                  priceSource: quote.source,
-                  sourceUrl: quote.sourceUrl,
-                  lastSyncedAt: quote.fetchedAt,
+                  currentPrice: sellRate,
+                  googleSymbol: `${h.currency}-IDR (BSI)`,
+                  dayChange: 0,
+                  dayChangePct: 0,
+                  priceSource: h.currency === 'SAR' ? 'Live FX API' : 'Kurs Cair BSI / Live FX',
+                  sourceUrl: 'https://open.er-api.com/v6/latest/IDR',
+                  lastSyncedAt: nowIso,
                   priceUpdatedDate: today,
                 };
-              })
-              .filter((item): item is NonNullable<typeof item> => item !== null)
-          : [];
+              }
+              const quote = quotesData?.quotes?.[h.id];
+              const cached = cachedMetrics[h.ticker.toUpperCase()];
+              if (!quote) return null;
+              return {
+                id: h.id,
+                currentPrice: quote.price,
+                googleSymbol: quote.googleSymbol,
+                dayChange: quote.change,
+                dayChangePct: quote.changePct,
+                dividendYield: quote.dividendYield ?? cached?.dividendYield ?? h.dividendYield,
+                historicalCagr: quote.historicalCagr ?? cached?.historicalCagr ?? h.historicalCagr,
+                priceSource: quote.source,
+                sourceUrl: quote.sourceUrl,
+                lastSyncedAt: quote.fetchedAt,
+                priceUpdatedDate: today,
+              };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null);
 
-        await syncCloudMarketQuotes(cloudUid, nextMarket, changedHoldings);
-      } else {
-        setState((prev) => ({
-          ...prev,
-          market: nextMarket,
-          holdings: prev.holdings.map((h) => {
-            const quote = quotesData?.quotes?.[h.id];
-            const cached = cachedMetrics[h.ticker.toUpperCase()];
-            if (!quote) {
-              if (!cached) return h;
+          await syncCloudMarketQuotes(cloudUid, nextMarket, changedHoldings);
+        } else {
+          setState((prev) => ({
+            ...prev,
+            market: nextMarket,
+            holdings: prev.holdings.map((h) => {
+              if (h.assetClass === 'valas') {
+                const sellRate = getValasSellRateIdr(h.currency, nextMarket);
+                return {
+                  ...h,
+                  currentPrice: sellRate,
+                  googleSymbol: `${h.currency}-IDR (BSI)`,
+                  priceSource: h.currency === 'SAR' ? 'Live FX API' : 'Kurs Cair BSI / Live FX',
+                  lastSyncedAt: nowIso,
+                  updatedAt: today,
+                };
+              }
+              const quote = quotesData?.quotes?.[h.id];
+              const cached = cachedMetrics[h.ticker.toUpperCase()];
+              if (!quote) {
+                if (!cached) return h;
+                return {
+                  ...h,
+                  dividendYield: cached.dividendYield ?? h.dividendYield,
+                  historicalCagr: cached.historicalCagr ?? h.historicalCagr,
+                };
+              }
               return {
                 ...h,
-                dividendYield: cached.dividendYield ?? h.dividendYield,
-                historicalCagr: cached.historicalCagr ?? h.historicalCagr,
+                currentPrice: quote.price,
+                googleSymbol: quote.googleSymbol,
+                dayChange: quote.change,
+                dayChangePct: quote.changePct,
+                dividendYield: quote.dividendYield ?? cached?.dividendYield ?? h.dividendYield,
+                historicalCagr: quote.historicalCagr ?? cached?.historicalCagr ?? h.historicalCagr,
+                priceSource: quote.source,
+                sourceUrl: quote.sourceUrl,
+                lastSyncedAt: quote.fetchedAt,
+                updatedAt: today,
               };
-            }
-            return {
-              ...h,
-              currentPrice: quote.price,
-              googleSymbol: quote.googleSymbol,
-              dayChange: quote.change,
-              dayChangePct: quote.changePct,
-              dividendYield: quote.dividendYield ?? cached?.dividendYield ?? h.dividendYield,
-              historicalCagr: quote.historicalCagr ?? cached?.historicalCagr ?? h.historicalCagr,
-              priceSource: quote.source,
-              sourceUrl: quote.sourceUrl,
-              lastSyncedAt: quote.fetchedAt,
-              updatedAt: today,
-            };
-          }),
-        }));
-      }
-
-      if (quotesResponse.status === 'rejected') {
-        setSyncError('Kurs valas berhasil diperbarui; sebagian harga Google Finance gagal dimuat.');
-      }
-    } catch (err) {
-      let msg = err instanceof Error ? err.message : 'Gagal menyinkronkan data pasar.';
-      try {
-        const parsed = JSON.parse(msg) as { error?: string };
-        if (parsed && typeof parsed.error === 'string') {
-          msg = `Gagal menyinkronkan ke Cloud: ${parsed.error}`;
+            }),
+          }));
         }
-      } catch {
-        // plain error message
+
+        if (quotesResponse.status === 'rejected') {
+          setSyncError('Kurs valas berhasil diperbarui; sebagian harga Google Finance gagal dimuat.');
+        }
+      } catch (err) {
+        let msg = err instanceof Error ? err.message : 'Gagal menyinkronkan data pasar.';
+        try {
+          const parsed = JSON.parse(msg) as { error?: string };
+          if (parsed && typeof parsed.error === 'string') {
+            msg = `Gagal menyinkronkan ke Cloud: ${parsed.error}`;
+          }
+        } catch {
+          // plain error message
+        }
+        setSyncError(msg);
+      } finally {
+        setIsSyncingMarket(false);
       }
-      setSyncError(msg);
-    } finally {
-      setIsSyncingMarket(false);
-    }
-  }, [getFreshToken, cloudUid, holdingsLoadedFromCloud, cloudLoading]);
+    },
+    [getFreshToken, cloudUid, holdingsLoadedFromCloud, cloudLoading]
+  );
 
   // Initial sync once authenticated and ready
   const hasSyncedInitialRef = useRef<string | null>(null);
@@ -463,6 +553,28 @@ export default function App() {
     setTxInitialType(type);
     setTxPresetAssetClass(presetAssetClass);
     setTxPresetHoldingId(presetHoldingId);
+    setTxPresetPlanExecution(undefined);
+    setTxModalOpen(true);
+  };
+
+  const openPlanExecutionModal = (item: InvestmentPlanItem, activeMonthlyAmountIdr: number) => {
+    setTxInitialType('buy_investment');
+    setTxPresetAssetClass(item.assetClass);
+    setTxPresetHoldingId(undefined);
+    setTxPresetPlanExecution({
+      planItemId: item.id,
+      planCode: item.code,
+      planName: item.name,
+      platform: item.platform,
+      assetClass: item.assetClass,
+      ticker: item.ticker,
+      productFullName: item.productFullName,
+      currency: item.currency,
+      unitLabel: item.unitLabel,
+      monthlyTargetIdr: activeMonthlyAmountIdr,
+      assumedCagrPct: item.assumedCagrPct,
+      defaultDividendYieldPct: item.defaultDividendYieldPct,
+    });
     setTxModalOpen(true);
   };
 
@@ -559,43 +671,63 @@ export default function App() {
       const today = new Date().toISOString().slice(0, 10);
 
       if (payload.actionType === 'edit_holding' && payload.holdingId) {
-        nextHoldings = nextHoldings.map((h) =>
-          h.id === payload.holdingId
-            ? {
-                ...h,
-                ticker: payload.ticker,
-                name: payload.name,
-                assetClass: payload.assetClass,
-                currency: payload.currency,
-                units: payload.units,
-                unitLabel: payload.unitLabel,
-                avgBuyPrice: payload.avgBuyPrice,
-                currentPrice: payload.currentPrice,
-                expectedCagr: payload.expectedCagr,
-                historicalCagr: payload.historicalCagr ?? h.historicalCagr ?? payload.expectedCagr,
-                dividendYield: payload.dividendYield,
-                firstPurchasedAt: payload.firstPurchasedAt || h.firstPurchasedAt || today,
-                googleSymbol: payload.googleSymbol ?? h.googleSymbol,
-                sourceUrl: payload.sourceUrl ?? h.sourceUrl,
-                updatedAt: today,
-              }
-            : h
-        );
+        const isValas = payload.assetClass === 'valas';
+        nextHoldings = nextHoldings.map((h) => {
+          if (h.id !== payload.holdingId) return h;
+          const nextAvail = isValas ? (payload.availableUnits ?? payload.units) : h.availableUnits;
+          const nextBlocked = isValas ? (payload.blockedUnits ?? 0) : h.blockedUnits;
+          const nextUnits = isValas ? (nextAvail ?? 0) + (nextBlocked ?? 0) : payload.units;
+          return {
+            ...h,
+            ticker: payload.ticker,
+            name: payload.name,
+            assetClass: payload.assetClass,
+            currency: payload.currency,
+            units: nextUnits,
+            availableUnits: nextAvail,
+            blockedUnits: nextBlocked,
+            blockedNote: isValas ? payload.blockedNote ?? '' : h.blockedNote,
+            unitLabel: payload.unitLabel,
+            avgBuyPrice: payload.avgBuyPrice,
+            currentPrice: payload.currentPrice,
+            expectedCagr: payload.expectedCagr,
+            historicalCagr: payload.historicalCagr ?? h.historicalCagr ?? payload.expectedCagr,
+            dividendYield: payload.dividendYield,
+            firstPurchasedAt: payload.firstPurchasedAt || h.firstPurchasedAt || today,
+            googleSymbol: payload.googleSymbol ?? h.googleSymbol,
+            sourceUrl: payload.sourceUrl ?? h.sourceUrl,
+            updatedAt: today,
+          };
+        });
       } else if (payload.mode === 'existing') {
         const existing = nextHoldings.find(
           (h) => h.id === payload.holdingId || h.ticker === payload.ticker
         );
         if (existing) {
-          const totalUnits = existing.units + payload.units;
+          const isValas = payload.assetClass === 'valas' || existing.assetClass === 'valas';
+          const prevBreakdown = getValasBalanceBreakdown(existing);
+          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+          const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
+          const nextAvail = prevBreakdown.availableUnits + addAvail;
+          const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
+          const addedTotal = isValas ? addAvail + addBlocked : payload.units;
+          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + payload.units;
+          const prevUnits = isValas ? prevBreakdown.totalUnits : existing.units;
           const weightedAvg =
             totalUnits > 0
-              ? (existing.units * existing.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+              ? (prevUnits * existing.avgBuyPrice + addedTotal * payload.avgBuyPrice) / totalUnits
               : payload.avgBuyPrice;
           nextHoldings = nextHoldings.map((h) =>
             h.id === existing.id
               ? {
                   ...h,
                   units: totalUnits,
+                  availableUnits: isValas ? nextAvail : h.availableUnits,
+                  blockedUnits: isValas ? nextBlocked : h.blockedUnits,
+                  blockedNote:
+                    isValas && payload.blockedNote?.trim()
+                      ? payload.blockedNote.trim()
+                      : h.blockedNote,
                   avgBuyPrice: weightedAvg,
                   currentPrice: payload.currentPrice,
                   expectedCagr: payload.expectedCagr,
@@ -607,13 +739,20 @@ export default function App() {
               : h
           );
         } else {
+          const isValas = payload.assetClass === 'valas';
+          const avail = isValas ? (payload.availableUnits ?? payload.units) : undefined;
+          const blocked = isValas ? (payload.blockedUnits ?? 0) : undefined;
+          const totalUnits = isValas ? (avail ?? 0) + (blocked ?? 0) : payload.units;
           const created: InvestmentHolding = {
             id: `h-${Date.now()}`,
             ticker: payload.ticker,
             name: payload.name,
             assetClass: payload.assetClass,
             currency: payload.currency,
-            units: payload.units,
+            units: totalUnits,
+            availableUnits: avail,
+            blockedUnits: blocked,
+            blockedNote: isValas ? payload.blockedNote : undefined,
             unitLabel: payload.unitLabel,
             avgBuyPrice: payload.avgBuyPrice,
             currentPrice: payload.currentPrice,
@@ -630,18 +769,25 @@ export default function App() {
         }
       } else {
         const multiplier = payload.unitLabel === 'lot' ? 100 : 1;
-        const totalCostNative = payload.units * multiplier * payload.avgBuyPrice;
+        const isValasPurchase = payload.assetClass === 'valas';
+        const purchaseTotalUnits = isValasPurchase
+          ? (payload.availableUnits ?? payload.units) + (payload.blockedUnits ?? 0)
+          : payload.units;
+        const totalCostNative = purchaseTotalUnits * multiplier * payload.avgBuyPrice;
+        const txCurrency: CurrencyCode = isValasPurchase ? 'IDR' : payload.currency;
 
         if (payload.walletId) {
           const targetW = nextWallets.find((w) => w.id === payload.walletId);
           if (targetW) {
-            const costIdr = toIDR(
-              totalCostNative,
-              payload.currency,
-              prev.market.usdIdrRate,
-              prev.market.sgdIdrRate ?? 11900,
-              prev.market.sarIdrRate ?? 4250
-            );
+            const costIdr = isValasPurchase
+              ? totalCostNative
+              : toIDR(
+                  totalCostNative,
+                  payload.currency,
+                  prev.market.usdIdrRate,
+                  prev.market.sgdIdrRate ?? 11900,
+                  prev.market.sarIdrRate ?? 4250
+                );
             const walletRate =
               targetW.currency === 'USD'
                 ? prev.market.usdIdrRate
@@ -662,15 +808,15 @@ export default function App() {
           date: today,
           type: 'buy_investment',
           amount: totalCostNative,
-          currency: payload.currency,
+          currency: txCurrency,
           walletId: payload.walletId ?? prev.wallets[0]?.id ?? 'w-main',
           category: `Beli ${ASSET_CLASS_MAP[payload.assetClass].shortLabel}`,
           holdingId: payload.holdingId,
           ticker: payload.ticker,
           assetClass: payload.assetClass,
-          units: payload.units,
+          units: purchaseTotalUnits,
           unitPrice: payload.avgBuyPrice,
-          note: payload.note || `Pembelian baru ${payload.units} ${payload.unitLabel} ${payload.ticker}`,
+          note: payload.note || `Pembelian baru ${purchaseTotalUnits} ${payload.unitLabel} ${payload.ticker}`,
         };
         nextTransactions = [txRecord, ...nextTransactions];
 
@@ -678,16 +824,29 @@ export default function App() {
           (h) => h.id === payload.holdingId || h.ticker === payload.ticker
         );
         if (existing) {
-          const totalUnits = existing.units + payload.units;
+          const isValas = payload.assetClass === 'valas' || existing.assetClass === 'valas';
+          const prevBreakdown = getValasBalanceBreakdown(existing);
+          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+          const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
+          const nextAvail = prevBreakdown.availableUnits + addAvail;
+          const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
+          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + payload.units;
+          const prevUnits = isValas ? prevBreakdown.totalUnits : existing.units;
           const weightedAvg =
             totalUnits > 0
-              ? (existing.units * existing.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+              ? (prevUnits * existing.avgBuyPrice + purchaseTotalUnits * payload.avgBuyPrice) / totalUnits
               : payload.avgBuyPrice;
           nextHoldings = nextHoldings.map((h) =>
             h.id === existing.id
               ? {
                   ...h,
                   units: totalUnits,
+                  availableUnits: isValas ? nextAvail : h.availableUnits,
+                  blockedUnits: isValas ? nextBlocked : h.blockedUnits,
+                  blockedNote:
+                    isValas && payload.blockedNote?.trim()
+                      ? payload.blockedNote.trim()
+                      : h.blockedNote,
                   avgBuyPrice: weightedAvg,
                   currentPrice: payload.currentPrice,
                   expectedCagr: payload.expectedCagr,
@@ -699,13 +858,18 @@ export default function App() {
               : h
           );
         } else {
+          const avail = isValasPurchase ? (payload.availableUnits ?? payload.units) : undefined;
+          const blocked = isValasPurchase ? (payload.blockedUnits ?? 0) : undefined;
           const created: InvestmentHolding = {
             id: `h-${Date.now()}`,
             ticker: payload.ticker,
             name: payload.name,
             assetClass: payload.assetClass,
             currency: payload.currency,
-            units: payload.units,
+            units: purchaseTotalUnits,
+            availableUnits: avail,
+            blockedUnits: blocked,
+            blockedNote: isValasPurchase ? payload.blockedNote : undefined,
             unitLabel: payload.unitLabel,
             avgBuyPrice: payload.avgBuyPrice,
             currentPrice: payload.currentPrice,
@@ -748,11 +912,15 @@ export default function App() {
     usdIdrRate: number,
     sgdIdrRate: number,
     sarIdrRate: number,
+    bsiUsdBuyRateIdr: number,
+    bsiUsdSellRateIdr: number,
+    bsiSgdBuyRateIdr: number,
+    bsiSgdSellRateIdr: number,
     goldAntamBuybackPriceIdr: number,
     goldAntamRetailPriceIdr: number,
     eGoldBsiBuybackPriceIdr: number,
     eGoldBsiRetailPriceIdr: number,
-    syncGoldHoldings: boolean
+    syncGoldAndValas: boolean
   ) => {
     const nowIso = new Date().toISOString();
     const nextMarket: MarketAssumptions = {
@@ -760,12 +928,17 @@ export default function App() {
       usdIdrRate,
       sgdIdrRate,
       sarIdrRate,
+      bsiUsdBuyRateIdr,
+      bsiUsdSellRateIdr,
+      bsiSgdBuyRateIdr,
+      bsiSgdSellRateIdr,
+      bsiFxManualOverride: true,
       goldAntamBuybackPriceIdr,
       goldAntamRetailPriceIdr,
       eGoldBsiBuybackPriceIdr,
       eGoldBsiRetailPriceIdr,
       goldPricePerGramIdr: goldAntamBuybackPriceIdr,
-      fxSource: 'Penyesuaian Manual',
+      fxSource: 'Penyesuaian Manual / BYOND BSI',
       fxSyncedAt: nowIso,
     };
     saveCachedForexRates({
@@ -780,7 +953,7 @@ export default function App() {
       void saveCloudMarketSettings(
         cloudUid,
         nextMarket,
-        syncGoldHoldings ? stateRef.current.holdings : undefined
+        syncGoldAndValas ? stateRef.current.holdings : undefined
       );
       return;
     }
@@ -788,13 +961,20 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       market: nextMarket,
-      holdings: syncGoldHoldings
+      holdings: syncGoldAndValas
         ? prev.holdings.map((h) =>
             h.assetClass === 'emas'
               ? { ...h, currentPrice: goldAntamBuybackPriceIdr, updatedAt: today }
               : h.assetClass === 'e_emas'
                 ? { ...h, currentPrice: eGoldBsiBuybackPriceIdr, updatedAt: today }
-                : h
+                : h.assetClass === 'valas'
+                  ? {
+                      ...h,
+                      currentPrice: getValasSellRateIdr(h.currency, nextMarket),
+                      priceSource: h.currency === 'SAR' ? 'Kurs Manual' : 'Kurs Cair BSI (Manual)',
+                      updatedAt: today,
+                    }
+                  : h
           )
         : prev.holdings,
     }));
@@ -838,6 +1018,26 @@ export default function App() {
     setState((prev) => ({ ...prev, taxSettings: next }));
     if (cloudUid) {
       void saveCloudTaxSettings(cloudUid, next);
+    }
+  };
+
+  const handleUpdateInvestmentPlan = (next: InvestmentPlanConfig) => {
+    setState((prev) => ({ ...prev, investmentPlan: next }));
+    if (cloudUid) {
+      if (planDebounceRef.current) {
+        window.clearTimeout(planDebounceRef.current);
+      }
+      planDebounceRef.current = window.setTimeout(() => {
+        void saveCloudInvestmentPlan(cloudUid, next);
+      }, 900);
+    }
+  };
+
+  const handleResetInvestmentPlan = () => {
+    const next = DEFAULT_INVESTMENT_PLAN;
+    setState((prev) => ({ ...prev, investmentPlan: next }));
+    if (cloudUid) {
+      void saveCloudInvestmentPlan(cloudUid, next);
     }
   };
 
@@ -893,35 +1093,48 @@ export default function App() {
         if (payload.holdingId) {
           nextHoldings = nextHoldings.map((h) => {
             if (h.id !== payload.holdingId) return h;
-            const totalUnits = h.units + addUnits;
+            const isValas = h.assetClass === 'valas';
+            const prevBreakdown = getValasBalanceBreakdown(h);
+            const nextAvail = isValas ? prevBreakdown.availableUnits + addUnits : h.units + addUnits;
+            const totalUnits = isValas ? nextAvail + prevBreakdown.blockedUnits : h.units + addUnits;
+            const prevUnits = isValas ? prevBreakdown.totalUnits : h.units;
             const weightedAvg =
-              totalUnits > 0 ? (h.units * h.avgBuyPrice + addUnits * buyPrice) / totalUnits : buyPrice;
+              totalUnits > 0 ? (prevUnits * h.avgBuyPrice + addUnits * buyPrice) / totalUnits : buyPrice;
             return {
               ...h,
               units: totalUnits,
+              availableUnits: isValas ? nextAvail : h.availableUnits,
+              blockedUnits: isValas ? prevBreakdown.blockedUnits : h.blockedUnits,
               avgBuyPrice: weightedAvg,
-              currentPrice: buyPrice,
+              currentPrice: payload.marketPrice ?? buyPrice,
               updatedAt: today,
             };
           });
         } else if (payload.newTicker && payload.assetClass) {
+          const resolvedCurrency = payload.holdingCurrency ?? payload.currency;
           const created: InvestmentHolding = {
             id: `h-${Date.now()}`,
             ticker: payload.newTicker,
             name: payload.newName || payload.newTicker,
             assetClass: payload.assetClass,
-            currency: payload.currency,
+            currency: resolvedCurrency,
             units: addUnits,
+            availableUnits: payload.assetClass === 'valas' ? addUnits : undefined,
+            blockedUnits: payload.assetClass === 'valas' ? 0 : undefined,
             unitLabel: payload.unitLabel ?? 'unit',
             avgBuyPrice: buyPrice,
-            currentPrice: buyPrice,
+            currentPrice: payload.marketPrice ?? buyPrice,
             expectedCagr: payload.expectedCagr ?? 9.0,
             historicalCagr: payload.historicalCagr ?? payload.expectedCagr ?? 9.0,
             dividendYield: payload.dividendYield ?? 0,
             firstPurchasedAt: today,
             updatedAt: today,
             googleSymbol: payload.googleSymbol,
-            priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+            priceSource: payload.googleSymbol
+              ? 'Google Finance'
+              : payload.assetClass === 'valas' && (resolvedCurrency === 'USD' || resolvedCurrency === 'SGD')
+                ? 'Kurs Cair BSI'
+                : 'Manual',
             sourceUrl: payload.sourceUrl,
           };
           nextHoldings = [created, ...nextHoldings];
@@ -933,9 +1146,19 @@ export default function App() {
         nextHoldings = nextHoldings
           .map((h) => {
             if (h.id !== payload.holdingId) return h;
+            const isValas = h.assetClass === 'valas';
+            const breakdown = getValasBalanceBreakdown(h);
+            const nextAvail = isValas
+              ? Math.max(0, breakdown.availableUnits - sellUnits)
+              : Math.max(0, h.units - sellUnits);
+            const remaining = isValas
+              ? nextAvail + breakdown.blockedUnits
+              : Math.max(0, h.units - sellUnits);
             return {
               ...h,
-              units: Math.max(0, h.units - sellUnits),
+              units: remaining,
+              availableUnits: isValas ? nextAvail : h.availableUnits,
+              blockedUnits: isValas ? breakdown.blockedUnits : h.blockedUnits,
               currentPrice: sellPrice,
               updatedAt: today,
             };
@@ -956,13 +1179,16 @@ export default function App() {
       ) {
         const mult = linkedHolding.unitLabel === 'lot' ? 100 : 1;
         const gainNative = (payload.unitPrice - linkedHolding.avgBuyPrice) * payload.units * mult;
-        computedRealizedGainIdr = toIDR(
-          gainNative,
-          payload.currency,
-          prev.market.usdIdrRate,
-          prev.market.sgdIdrRate ?? 11900,
-          prev.market.sarIdrRate ?? 4250
-        );
+        computedRealizedGainIdr =
+          linkedHolding.assetClass === 'valas'
+            ? gainNative
+            : toIDR(
+                gainNative,
+                payload.currency,
+                prev.market.usdIdrRate,
+                prev.market.sgdIdrRate ?? 11900,
+                prev.market.sarIdrRate ?? 4250
+              );
       }
 
       const newTx: TransactionRecord = {
@@ -1129,7 +1355,7 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => void syncMarketQuotes()}
+              onClick={() => void syncMarketQuotes(true)}
               disabled={isSyncingMarket}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors min-h-[36px] whitespace-nowrap"
             >
@@ -1279,7 +1505,7 @@ export default function App() {
                 state={state}
                 isSyncingMarket={isSyncingMarket}
                 syncError={syncError}
-                onSyncGoogleFinance={() => void syncMarketQuotes()}
+                onSyncGoogleFinance={() => void syncMarketQuotes(true)}
                 onToggleAutoSync={handleToggleAutoSync}
                 onOpenBuyModal={(ac, hId) => openTransactionModal('buy_investment', ac, hId)}
                 onOpenAssetModal={(ac, holding) => openAssetModal(ac, holding)}
@@ -1290,6 +1516,19 @@ export default function App() {
                 onDeleteHolding={handleDeleteHolding}
                 onUpdateMarket={handleUpdateMarket}
                 onUpdateTaxSettings={handleUpdateTaxSettings}
+              />
+            )}
+
+            {activeTab === 'plan' && (
+              <RencanaView
+                state={{
+                  ...state,
+                  investmentPlan: state.investmentPlan ?? DEFAULT_INVESTMENT_PLAN,
+                }}
+                onUpdatePlan={handleUpdateInvestmentPlan}
+                onResetPlan={handleResetInvestmentPlan}
+                onExecutePlanItem={openPlanExecutionModal}
+                onNavigate={setActiveTab}
               />
             )}
 
@@ -1315,7 +1554,11 @@ export default function App() {
         initialType={txInitialType}
         presetAssetClass={txPresetAssetClass}
         presetHoldingId={txPresetHoldingId}
-        onClose={() => setTxModalOpen(false)}
+        presetPlanExecution={txPresetPlanExecution}
+        onClose={() => {
+          setTxModalOpen(false);
+          setTxPresetPlanExecution(undefined);
+        }}
         onSubmit={handleTransactionSubmit}
       />
 

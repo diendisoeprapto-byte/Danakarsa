@@ -1,13 +1,163 @@
-import { FinanceAppState } from '../types/finance';
+import { FinanceAppState, InvestmentPlanConfig } from '../types/finance';
 import { getCachedForexRates } from '../services/forexClient';
+import { deriveBsiFxRates, migrateMutualFundHoldings } from '../utils/financeMath';
 
 export const STORAGE_KEY = 'danakarsa_finance_state_v1';
+const NAV_MIGRATION_FLAG = 'sarah_mutual_fund_nav_sync_202612_v1';
+
+export const DEFAULT_INVESTMENT_PLAN: InvestmentPlanConfig = {
+  stepUpBiennialPct: 4.0,
+  inflationPct: 4.0,
+  activePlanYear: 1,
+  items: [
+    {
+      id: 'plan-1a',
+      code: '1a',
+      name: 'RDPU Majoris (Bibit)',
+      platform: 'Bibit',
+      categoryLabel: 'RDPU (Dana Darurat)',
+      assetClass: 'rdpu',
+      ticker: 'MPUSI',
+      productFullName: 'Majoris Pasar Uang Syariah Indonesia',
+      currency: 'IDR',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 5.0,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-1b',
+      code: '1b',
+      name: 'RDPU Sucorinvest (BYOND BSI)',
+      platform: 'BYOND BSI',
+      categoryLabel: 'RDPU (Dana Darurat)',
+      assetClass: 'rdpu',
+      ticker: 'SSMMF',
+      productFullName: 'Sucorinvest Sharia Money Market Fund',
+      currency: 'IDR',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 5.0,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-2',
+      code: '2',
+      name: 'RDPO Bibit (Sucorinvest Sharia Sukuk Fund Kelas A)',
+      platform: 'Bibit',
+      categoryLabel: 'RDPO',
+      assetClass: 'rdpo',
+      ticker: 'SSSF-BIBIT',
+      productFullName: 'Sucorinvest Sharia Sukuk Fund Kelas A',
+      currency: 'IDR',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 300000,
+      assumedCagrPct: 6.8,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-3',
+      code: '3',
+      name: 'RDPT Sucorinvest (BYOND BSI)',
+      platform: 'BYOND BSI',
+      categoryLabel: 'RDPT',
+      assetClass: 'rdpt',
+      ticker: 'SSSF-BSI',
+      productFullName: 'Sucorinvest Sharia Sukuk Fund Kelas A',
+      currency: 'IDR',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 6.8,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-4',
+      code: '4',
+      name: 'e-Emas BSI (BYOND BSI)',
+      platform: 'BYOND BSI',
+      categoryLabel: 'e-Emas',
+      assetClass: 'e_emas',
+      ticker: 'E-EMAS',
+      productFullName: 'Tabungan e-Emas Digital BSI',
+      currency: 'IDR',
+      unitLabel: 'gram',
+      monthlyAmountIdr: 400000,
+      assumedCagrPct: 9.0,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-5a',
+      code: '5a',
+      name: 'ETF SPUS (Pluang)',
+      platform: 'Pluang',
+      categoryLabel: 'ETF Global',
+      assetClass: 'etf',
+      ticker: 'SPUS',
+      productFullName: 'SP Funds S&P 500 Sharia Industry Exclusions ETF',
+      currency: 'USD',
+      unitLabel: 'share',
+      monthlyAmountIdr: 200000,
+      assumedCagrPct: 11.0,
+      defaultDividendYieldPct: 1.2,
+    },
+    {
+      id: 'plan-5b',
+      code: '5b',
+      name: 'ETF HLAL (Pluang)',
+      platform: 'Pluang',
+      categoryLabel: 'ETF Global',
+      assetClass: 'etf',
+      ticker: 'HLAL',
+      productFullName: 'Wahed FTSE USA Shariah ETF',
+      currency: 'USD',
+      unitLabel: 'share',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 11.0,
+      defaultDividendYieldPct: 1.0,
+    },
+    {
+      id: 'plan-6a',
+      code: '6a',
+      name: 'Valas SGD (BSI Multicurrency Wadiah)',
+      platform: 'BYOND BSI',
+      categoryLabel: 'Valas (SGD)',
+      assetClass: 'valas',
+      ticker: 'SGD',
+      productFullName: 'Tabungan Multicurrency Wadiah SGD (BSI)',
+      currency: 'SGD',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 3.0,
+      defaultDividendYieldPct: 0,
+    },
+    {
+      id: 'plan-6b',
+      code: '6b',
+      name: 'Valas USD (BSI Multicurrency Mudharabah)',
+      platform: 'BYOND BSI',
+      categoryLabel: 'Valas (USD)',
+      assetClass: 'valas',
+      ticker: 'USD',
+      productFullName: 'Tabungan Multicurrency Mudharabah USD (BSI)',
+      currency: 'USD',
+      unitLabel: 'unit',
+      monthlyAmountIdr: 100000,
+      assumedCagrPct: 3.0,
+      defaultDividendYieldPct: 0.5,
+    },
+  ],
+};
 
 export const DEFAULT_FINANCE_STATE: FinanceAppState = {
   market: {
     usdIdrRate: 16000,
     sgdIdrRate: 11900,
     sarIdrRate: 4250,
+    bsiUsdBuyRateIdr: 16072,
+    bsiUsdSellRateIdr: 15928,
+    bsiSgdBuyRateIdr: 11954,
+    bsiSgdSellRateIdr: 11846,
+    bsiFxManualOverride: false,
     goldAntamBuybackPriceIdr: 1540000,
     goldAntamRetailPriceIdr: 1585000,
     eGoldBsiBuybackPriceIdr: 1535000,
@@ -135,82 +285,82 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     {
       id: 'h-valas-usd',
       ticker: 'USD',
-      name: 'Simpanan Tunai & Deposito USD',
+      name: 'Tabungan Multicurrency Mudharabah USD (BSI)',
       assetClass: 'valas',
       currency: 'USD',
       units: 850,
       unitLabel: 'unit',
       avgBuyPrice: 15800,
-      currentPrice: 16000,
-      expectedCagr: 3.5,
-      historicalCagr: 3.2,
-      dividendYield: 1.0,
+      currentPrice: 15928,
+      expectedCagr: 0,
+      historicalCagr: 0,
+      dividendYield: 0.5,
       firstPurchasedAt: '2025-02-01',
       updatedAt: '2026-12-01',
     },
     {
       id: 'h-valas-sgd',
       ticker: 'SGD',
-      name: 'Simpanan Tunai SGD',
+      name: 'Tabungan Multicurrency Wadiah SGD (BSI)',
       assetClass: 'valas',
       currency: 'SGD',
       units: 1500,
       unitLabel: 'unit',
       avgBuyPrice: 11700,
-      currentPrice: 11900,
-      expectedCagr: 3.2,
-      historicalCagr: 3.1,
-      dividendYield: 0.8,
+      currentPrice: 11846,
+      expectedCagr: 0,
+      historicalCagr: 0,
+      dividendYield: 0,
       firstPurchasedAt: '2025-04-12',
       updatedAt: '2026-12-01',
     },
     {
       id: 'h-rdpu',
-      ticker: 'SMMF',
-      name: 'Sucorinvest Money Market Fund',
+      ticker: 'SSMMF',
+      name: 'Sucorinvest Sharia Money Market Fund',
       assetClass: 'rdpu',
       currency: 'IDR',
-      units: 18500,
+      units: 22000,
       unitLabel: 'unit',
-      avgBuyPrice: 1780,
-      currentPrice: 1895,
-      expectedCagr: 5.3,
-      historicalCagr: 5.1,
-      dividendYield: 4.85,
+      avgBuyPrice: 1440.5,
+      currentPrice: 1511.45,
+      expectedCagr: 5.15,
+      historicalCagr: 5.15,
+      dividendYield: 0,
       firstPurchasedAt: '2024-09-01',
-      updatedAt: '2026-12-01',
+      updatedAt: '2026-12-08',
     },
     {
       id: 'h-rdpo',
-      ticker: 'RDPO-SBN',
-      name: 'Reksa Dana Pendapatan Obligasi Negara',
+      ticker: 'SSSF-BIBIT',
+      name: 'Sucorinvest Sharia Sukuk Fund Kelas A',
       assetClass: 'rdpo',
       currency: 'IDR',
-      units: 14000,
+      units: 17000,
       unitLabel: 'unit',
-      avgBuyPrice: 1520,
-      currentPrice: 1645,
-      expectedCagr: 7.4,
-      historicalCagr: 7.2,
-      dividendYield: 6.5,
+      avgBuyPrice: 1222.5,
+      currentPrice: 1302.14,
+      expectedCagr: 6.55,
+      historicalCagr: 6.55,
+      dividendYield: 0,
       firstPurchasedAt: '2024-08-01',
-      updatedAt: '2026-12-01',
+      updatedAt: '2026-12-08',
     },
     {
       id: 'h-rdpt',
-      ticker: 'ABF-ID',
-      name: 'Bahana ABF Indonesia Bond Index',
+      ticker: 'SSSF-BSI',
+      name: 'Sucorinvest Sharia Sukuk Fund Kelas A',
       assetClass: 'rdpt',
       currency: 'IDR',
-      units: 12000,
+      units: 19500,
       unitLabel: 'unit',
-      avgBuyPrice: 2150,
-      currentPrice: 2310,
-      expectedCagr: 6.9,
-      historicalCagr: 6.8,
-      dividendYield: 6.75,
+      avgBuyPrice: 1228.0,
+      currentPrice: 1302.91,
+      expectedCagr: 6.55,
+      historicalCagr: 6.55,
+      dividendYield: 0,
       firstPurchasedAt: '2024-05-15',
-      updatedAt: '2026-12-01',
+      updatedAt: '2026-12-08',
     },
     {
       id: 'h-sukuk',
@@ -346,9 +496,9 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       saham_us: 12.0,
       valas: 3.5,
       etf: 10.2,
-      rdpu: 5.3,
-      rdpo: 7.4,
-      rdpt: 6.9,
+      rdpu: 5.15,
+      rdpo: 6.55,
+      rdpt: 6.55,
       sukuk: 6.4,
       emas: 8.2,
       e_emas: 8.0,
@@ -373,6 +523,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     usWithholdingCreditIdr: 0,
     goldHasNpwp: true,
   },
+  investmentPlan: DEFAULT_INVESTMENT_PLAN,
 };
 
 export function loadFinanceState(): FinanceAppState {
@@ -380,6 +531,7 @@ export function loadFinanceState(): FinanceAppState {
     const cachedFx = getCachedForexRates();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
+      const derivedDefaultBsi = deriveBsiFxRates(cachedFx.usdIdrRate, cachedFx.sgdIdrRate);
       return {
         ...DEFAULT_FINANCE_STATE,
         market: {
@@ -387,33 +539,59 @@ export function loadFinanceState(): FinanceAppState {
           usdIdrRate: cachedFx.usdIdrRate,
           sgdIdrRate: cachedFx.sgdIdrRate,
           sarIdrRate: cachedFx.sarIdrRate,
+          ...derivedDefaultBsi,
           fxSource: cachedFx.sourceLabel,
           fxSyncedAt: cachedFx.fetchedAt,
         },
       };
     }
     const parsed = JSON.parse(raw) as Partial<FinanceAppState>;
-    return {
-      market: {
-        ...DEFAULT_FINANCE_STATE.market,
-        usdIdrRate: cachedFx.usdIdrRate,
-        sgdIdrRate: cachedFx.sgdIdrRate,
-        sarIdrRate: cachedFx.sarIdrRate,
-        fxSource: cachedFx.sourceLabel,
-        fxSyncedAt: cachedFx.fetchedAt,
-        ...(parsed.market ?? {}),
-      },
-      wallets: Array.isArray(parsed.wallets)
-        ? parsed.wallets.filter(
-            (w) =>
-              w.id !== 'w-usd' &&
-              w.id !== 'w-sgd' &&
-              w.type !== 'usd_cash' &&
-              w.id !== 'w-rdn' &&
-              !(w.type === 'rdn' && w.name === 'RDN Investasi')
-          )
-        : DEFAULT_FINANCE_STATE.wallets,
-      holdings: Array.isArray(parsed.holdings) ? parsed.holdings : DEFAULT_FINANCE_STATE.holdings,
+    const mergedMarketRaw = {
+      ...DEFAULT_FINANCE_STATE.market,
+      usdIdrRate: cachedFx.usdIdrRate,
+      sgdIdrRate: cachedFx.sgdIdrRate,
+      sarIdrRate: cachedFx.sarIdrRate,
+      fxSource: cachedFx.sourceLabel,
+      fxSyncedAt: cachedFx.fetchedAt,
+      ...(parsed.market ?? {}),
+    };
+    const derivedParsedBsi = deriveBsiFxRates(mergedMarketRaw.usdIdrRate, mergedMarketRaw.sgdIdrRate);
+    const cleanMarket = {
+      ...mergedMarketRaw,
+      bsiUsdBuyRateIdr: parsed.market?.bsiUsdBuyRateIdr ?? derivedParsedBsi.bsiUsdBuyRateIdr,
+      bsiUsdSellRateIdr: parsed.market?.bsiUsdSellRateIdr ?? derivedParsedBsi.bsiUsdSellRateIdr,
+      bsiSgdBuyRateIdr: parsed.market?.bsiSgdBuyRateIdr ?? derivedParsedBsi.bsiSgdBuyRateIdr,
+      bsiSgdSellRateIdr: parsed.market?.bsiSgdSellRateIdr ?? derivedParsedBsi.bsiSgdSellRateIdr,
+      bsiFxManualOverride: parsed.market?.bsiFxManualOverride ?? false,
+    };
+    const cleanWallets = Array.isArray(parsed.wallets)
+      ? parsed.wallets.filter(
+          (w) =>
+            w.id !== 'w-usd' &&
+            w.id !== 'w-sgd' &&
+            w.type !== 'usd_cash' &&
+            w.id !== 'w-rdn' &&
+            !(w.type === 'rdn' && w.name === 'RDN Investasi')
+        )
+      : DEFAULT_FINANCE_STATE.wallets;
+    const rawHoldings = Array.isArray(parsed.holdings)
+      ? parsed.holdings
+      : DEFAULT_FINANCE_STATE.holdings;
+
+    let finalHoldings = rawHoldings;
+    let needsSave = false;
+    const alreadyMigrated = localStorage.getItem(NAV_MIGRATION_FLAG) === '1';
+    if (!alreadyMigrated) {
+      const migrated = migrateMutualFundHoldings(rawHoldings);
+      finalHoldings = migrated.holdings;
+      localStorage.setItem(NAV_MIGRATION_FLAG, '1');
+      needsSave = migrated.changed;
+    }
+
+    const constructed: FinanceAppState = {
+      market: cleanMarket,
+      wallets: cleanWallets,
+      holdings: finalHoldings,
       transactions: Array.isArray(parsed.transactions)
         ? parsed.transactions
         : DEFAULT_FINANCE_STATE.transactions,
@@ -438,7 +616,24 @@ export function loadFinanceState(): FinanceAppState {
         goldHasNpwp: true,
         ...(parsed.taxSettings ?? {}),
       },
+      investmentPlan: {
+        stepUpBiennialPct:
+          parsed.investmentPlan?.stepUpBiennialPct ?? DEFAULT_INVESTMENT_PLAN.stepUpBiennialPct,
+        inflationPct: parsed.investmentPlan?.inflationPct ?? DEFAULT_INVESTMENT_PLAN.inflationPct,
+        activePlanYear:
+          parsed.investmentPlan?.activePlanYear ?? DEFAULT_INVESTMENT_PLAN.activePlanYear,
+        items:
+          Array.isArray(parsed.investmentPlan?.items) && parsed.investmentPlan.items.length > 0
+            ? parsed.investmentPlan.items
+            : DEFAULT_INVESTMENT_PLAN.items,
+      },
     };
+
+    if (needsSave) {
+      saveFinanceState(constructed);
+    }
+
+    return constructed;
   } catch {
     return DEFAULT_FINANCE_STATE;
   }

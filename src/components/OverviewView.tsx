@@ -50,7 +50,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       ? totals.monthlyExpenseIdr
       : state.projection.monthlyExpenseBaseIdr;
   const emergencyMonths =
-    effectiveEmergencyBase > 0 ? totals.emergencyCashIdr / effectiveEmergencyBase : 0;
+    effectiveEmergencyBase > 0 ? totals.totalEmergencyFundIdr / effectiveEmergencyBase : 0;
 
   const cashPct =
     totals.totalNetWorthIdr > 0 ? (totals.totalCashIdr / totals.totalNetWorthIdr) * 100 : 0;
@@ -270,7 +270,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {emergencyMonths.toFixed(1)} Bulan
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Saldo: {formatCompactIDR(totals.emergencyCashIdr)}
+            Total Dana Darurat (Kas + RDPU): {formatCompactIDR(totals.totalEmergencyFundIdr)}
           </p>
         </div>
 

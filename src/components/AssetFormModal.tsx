@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calculator, Check, ExternalLink, RefreshCw, Search, X } from 'lucide-react';
+import { fetchLiveForexRates } from '../services/forexClient';
 import { fetchSingleGoogleQuote } from '../services/googleFinanceClient';
 import {
   AssetClass,
@@ -12,8 +13,14 @@ import {
 export type { AssetFormSubmitPayload };
 import {
   ASSET_CLASS_MAP,
+  deriveBsiFxRates,
   formatCurrency,
   formatIDR,
+  formatUnitPrice,
+  getBsiDefaultValasSpec,
+  getValasBalanceBreakdown,
+  isMutualFundNavAsset,
+  MUTUAL_FUND_PRESETS,
   toIDR,
 } from '../utils/financeMath';
 
@@ -32,18 +39,6 @@ type FundSubClass = 'rdpu' | 'rdpt' | 'rdpo' | 'sukuk';
 
 const ISSI_PRESETS = ['TLKM', 'BRIS', 'SIDO', 'MPMX', 'ULTJ', 'ADRO', 'ANTM', 'ICBP'];
 const GLOBAL_PRESETS = ['SPUS', 'HLAL', 'NVDA', 'CVX', 'AAPL', 'MSFT', 'VOO'];
-const RDPU_PRESETS: Array<{
-  name: string;
-  ticker: string;
-  class: FundSubClass;
-  yield: string;
-  cagr: string;
-}> = [
-  { name: 'Sucorinvest Sharia Money Market', ticker: 'SMMF', class: 'rdpu', yield: '4.85', cagr: '5.3' },
-  { name: 'Bahana ABF Indonesia Bond Index', ticker: 'ABF-ID', class: 'rdpt', yield: '6.75', cagr: '6.9' },
-  { name: 'Majoris Sukuk Negara Indonesia', ticker: 'MSNI', class: 'rdpo', yield: '6.5', cagr: '7.4' },
-  { name: 'Sukuk Ritel Negara SR019', ticker: 'SR019', class: 'sukuk', yield: '6.4', cagr: '6.4' },
-];
 
 export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   isOpen,
@@ -67,6 +62,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('IDR');
   const [units, setUnits] = useState('');
+  const [valasAvailableUnits, setValasAvailableUnits] = useState('');
+  const [valasBlockedUnits, setValasBlockedUnits] = useState('0');
+  const [valasBlockedNote, setValasBlockedNote] = useState('');
   const [unitLabel, setUnitLabel] = useState<InvestmentHolding['unitLabel']>('lot');
   const [avgBuyPrice, setAvgBuyPrice] = useState('');
   const [currentPrice, setCurrentPrice] = useState('');
@@ -87,10 +85,13 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [lookupInfo, setLookupInfo] = useState('');
   const [error, setError] = useState('');
 
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+
   const applyCategory = (cat: CategoryType, overrideFundClass?: FundSubClass, overrideGoldType?: 'emas' | 'e_emas') => {
     setCategoryType(cat);
     setLookupInfo('');
     setError('');
+    setSelectedPresetId('');
 
     if (cat === 'saham_idx') {
       setTicker('TLKM');
@@ -115,16 +116,18 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     } else if (cat === 'rdpu') {
       const targetSub = overrideFundClass ?? 'rdpu';
       setFundSubClass(targetSub);
-      const matchPreset = RDPU_PRESETS.find((p) => p.class === targetSub) ?? RDPU_PRESETS[0];
+      const matchPreset =
+        MUTUAL_FUND_PRESETS.find((p) => p.assetClass === targetSub) ?? MUTUAL_FUND_PRESETS[0];
+      setSelectedPresetId(matchPreset.id);
       setTicker(matchPreset.ticker);
       setName(matchPreset.name);
       setCurrency('IDR');
       setUnitLabel('unit');
-      setAvgBuyPrice(targetSub === 'sukuk' ? '1000000' : '1800');
-      setCurrentPrice(targetSub === 'sukuk' ? '1000000' : '1895');
-      setExpectedCagr(matchPreset.cagr);
-      setHistoricalCagr(matchPreset.cagr);
-      setDividendYield(matchPreset.yield);
+      setAvgBuyPrice(String(matchPreset.nab));
+      setCurrentPrice(String(matchPreset.nab));
+      setExpectedCagr(String(matchPreset.cagr));
+      setHistoricalCagr(String(matchPreset.cagr));
+      setDividendYield(String(matchPreset.dividendYield));
     } else if (cat === 'emas') {
       const targetGold = overrideGoldType ?? goldType;
       const isAntam = targetGold === 'emas';
@@ -145,15 +148,19 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setHistoricalCagr('9.0');
       setDividendYield('0');
     } else if (cat === 'valas') {
+      const bsiSpec = getBsiDefaultValasSpec('USD', state.market);
       setTicker('USD');
-      setName('Tabungan Valas USD');
+      setName(bsiSpec.productName);
       setCurrency('USD');
       setUnitLabel('unit');
-      setAvgBuyPrice(String(state.market.usdIdrRate || 16000));
-      setCurrentPrice(String(state.market.usdIdrRate || 16000));
-      setExpectedCagr('3.5');
-      setHistoricalCagr('3.2');
-      setDividendYield('1.0');
+      setValasAvailableUnits('');
+      setValasBlockedUnits('0');
+      setValasBlockedNote('');
+      setAvgBuyPrice(String(bsiSpec.buyRate));
+      setCurrentPrice(String(bsiSpec.sellRate));
+      setExpectedCagr('0');
+      setHistoricalCagr('0');
+      setDividendYield(String(bsiSpec.defaultYieldPct));
     }
   };
 
@@ -183,6 +190,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setDividendYield(String(presetHolding.dividendYield));
       setFirstPurchasedAt(presetHolding.firstPurchasedAt || presetHolding.updatedAt || todayStr);
       setUnits('');
+      setValasAvailableUnits('');
+      setValasBlockedUnits('0');
+      setValasBlockedNote(presetHolding.blockedNote ?? '');
       setGoogleSymbol(presetHolding.googleSymbol);
       setSourceUrl(presetHolding.sourceUrl);
 
@@ -195,6 +205,13 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       } else {
         setCategoryType('rdpu');
         setFundSubClass(presetHolding.assetClass as FundSubClass);
+        const matched = MUTUAL_FUND_PRESETS.find(
+          (p) =>
+            p.assetClass === presetHolding.assetClass &&
+            (p.ticker === presetHolding.ticker ||
+              p.name.toLowerCase() === presetHolding.name.toLowerCase())
+        );
+        setSelectedPresetId(matched?.id ?? '');
       }
       return;
     }
@@ -219,30 +236,165 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   }, [isOpen, presetAssetClass, presetHolding]);
 
   const handleLookupGoogle = async () => {
-    if (!ticker.trim()) {
-      setError('Masukkan kode ticker terlebih dahulu (mis. TLKM, BRIS, SPUS, NVDA, VOO).');
+    const cleanTicker = ticker.trim().toUpperCase();
+    if (!cleanTicker) {
+      setError('Masukkan kode ticker terlebih dahulu (mis. TLKM, BRIS, SPUS, NVDA, VOO, USD, SGD).');
       return;
     }
     setLookupLoading(true);
     setError('');
     setLookupInfo('');
+
+    const shouldFillBuyPrice = mode === 'new_purchase' && holdingActionMode !== 'edit';
+
     try {
+      if (categoryType === 'valas') {
+        const valasCur: CurrencyCode =
+          cleanTicker === 'SGD' || currency === 'SGD'
+            ? 'SGD'
+            : cleanTicker === 'SAR' || currency === 'SAR'
+              ? 'SAR'
+              : 'USD';
+
+        let midUsd = state.market.usdIdrRate || 16000;
+        let midSgd = state.market.sgdIdrRate || 11900;
+        let midSar = state.market.sarIdrRate || 4250;
+        let fxSourceLabel = 'Kurs Live';
+
+        try {
+          const fx = await fetchLiveForexRates();
+          midUsd = fx.usdIdrRate;
+          midSgd = fx.sgdIdrRate;
+          midSar = fx.sarIdrRate;
+          fxSourceLabel = fx.sourceLabel;
+        } catch {
+          const q = await fetchSingleGoogleQuote(
+            { ticker: valasCur, assetClass: 'valas', currency: valasCur, name },
+            authToken
+          );
+          if (valasCur === 'USD') midUsd = q.price;
+          else if (valasCur === 'SGD') midSgd = q.price;
+          else midSar = q.price;
+          fxSourceLabel = q.source;
+        }
+
+        const derived = deriveBsiFxRates(midUsd, midSgd);
+        const buyRate =
+          valasCur === 'USD'
+            ? derived.bsiUsdBuyRateIdr
+            : valasCur === 'SGD'
+              ? derived.bsiSgdBuyRateIdr
+              : midSar;
+        const sellRate =
+          valasCur === 'USD'
+            ? derived.bsiUsdSellRateIdr
+            : valasCur === 'SGD'
+              ? derived.bsiSgdSellRateIdr
+              : midSar;
+
+        setCurrentPrice(String(sellRate));
+        if (shouldFillBuyPrice) {
+          setAvgBuyPrice(String(buyRate));
+        }
+        if (!name.trim()) {
+          setName(getBsiDefaultValasSpec(valasCur, state.market).productName);
+        }
+        setGoogleSymbol(`${valasCur}-IDR (BSI)`);
+        setSourceUrl('https://open.er-api.com/v6/latest/IDR');
+        setLookupInfo(
+          valasCur === 'SAR'
+            ? `${fxSourceLabel}: 1 SAR = ${formatIDR(sellRate)}` +
+                (shouldFillBuyPrice
+                  ? ' · Kurs Beli & Pasar diisi otomatis'
+                  : ' · Kurs Pasar diperbarui (Kurs Beli historis tetap)')
+            : `${fxSourceLabel} (BSI ${valasCur}): Kurs Beli ${formatIDR(buyRate)} · Kurs Jual/Cair ${formatIDR(sellRate)}` +
+                (shouldFillBuyPrice
+                  ? ' · Kurs Beli & Jual/Cair diisi otomatis'
+                  : ' · Kurs Jual/Cair diperbarui (Kurs Beli historis tetap)')
+        );
+        return;
+      }
+
+      if (categoryType === 'rdpu') {
+        let resolvedQuote = null;
+        try {
+          resolvedQuote = await fetchSingleGoogleQuote(
+            {
+              ticker: cleanTicker,
+              assetClass: fundSubClass,
+              currency: 'IDR',
+              name,
+            },
+            authToken
+          );
+        } catch {
+          resolvedQuote = null;
+        }
+
+        if (resolvedQuote && resolvedQuote.price > 0) {
+          setCurrentPrice(String(resolvedQuote.price));
+          if (shouldFillBuyPrice) {
+            setAvgBuyPrice(String(resolvedQuote.price));
+          }
+          setGoogleSymbol(resolvedQuote.googleSymbol);
+          setSourceUrl(resolvedQuote.sourceUrl);
+          setLookupInfo(
+            `${resolvedQuote.source}: ${formatUnitPrice(resolvedQuote.price, 'IDR', fundSubClass)}` +
+              (shouldFillBuyPrice
+                ? ' · NAB Beli & Pasar diisi otomatis'
+                : ' · NAB Pasar diperbarui (NAB Beli historis tetap)')
+          );
+          return;
+        }
+
+        const presetMatch =
+          MUTUAL_FUND_PRESETS.find((p) => p.id === selectedPresetId) ??
+          MUTUAL_FUND_PRESETS.find(
+            (p) =>
+              p.ticker.toUpperCase() === cleanTicker ||
+              p.name.toLowerCase() === name.trim().toLowerCase()
+          ) ??
+          MUTUAL_FUND_PRESETS.find((p) => p.assetClass === fundSubClass);
+
+        if (presetMatch) {
+          setCurrentPrice(String(presetMatch.nab));
+          if (shouldFillBuyPrice) {
+            setAvgBuyPrice(String(presetMatch.nab));
+          }
+          if (!presetHolding) {
+            setName(presetMatch.name);
+            setExpectedCagr(String(presetMatch.cagr));
+            setHistoricalCagr(String(presetMatch.cagr));
+            setDividendYield(String(presetMatch.dividendYield));
+          }
+          setLookupInfo(
+            `Acuan NAB Terkini (${presetMatch.tag}): ${formatUnitPrice(presetMatch.nab, 'IDR', presetMatch.assetClass)}` +
+              (shouldFillBuyPrice
+                ? ' · NAB Beli & Pasar diisi otomatis'
+                : ' · NAB Pasar diperbarui (NAB Beli historis tetap)')
+          );
+          return;
+        }
+
+        throw new Error(`Data NAB untuk "${cleanTicker}" belum ditemukan.`);
+      }
+
       const targetClass: AssetClass =
         categoryType === 'saham_idx'
           ? 'saham_idx'
           : categoryType === 'saham_us'
-            ? ticker.toUpperCase().includes('ETF') || ticker.toUpperCase() === 'VOO' || ticker.toUpperCase() === 'SPUS' || ticker.toUpperCase() === 'HLAL'
+            ? cleanTicker.includes('ETF') ||
+              cleanTicker === 'VOO' ||
+              cleanTicker === 'SPUS' ||
+              cleanTicker === 'HLAL' ||
+              cleanTicker === 'QQQ'
               ? 'etf'
               : 'saham_us'
-            : categoryType === 'emas'
-              ? goldType
-              : categoryType === 'valas'
-                ? 'valas'
-                : fundSubClass;
+            : goldType;
 
       const quote = await fetchSingleGoogleQuote(
         {
-          ticker: ticker.trim().toUpperCase(),
+          ticker: cleanTicker,
           assetClass: targetClass,
           currency: categoryType === 'saham_us' ? 'USD' : currency,
           name,
@@ -250,6 +402,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
         authToken
       );
       setCurrentPrice(String(quote.price));
+      if (shouldFillBuyPrice) {
+        setAvgBuyPrice(String(quote.price));
+      }
       setName(quote.name);
       const resolvedCurrency: CurrencyCode =
         quote.currency === 'USD' || quote.currency === 'SGD' || quote.currency === 'SAR'
@@ -268,7 +423,10 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setLookupInfo(
         `${quote.source}: ${quote.googleSymbol} = ${formatCurrency(quote.price, resolvedCurrency)}` +
           (typeof quote.dividendYield === 'number' ? ` · Div. Yield ${quote.dividendYield}%` : '') +
-          (typeof quote.historicalCagr === 'number' ? ` · CAGR 5Th ${quote.historicalCagr}%` : '')
+          (typeof quote.historicalCagr === 'number' ? ` · CAGR 5Th ${quote.historicalCagr}%` : '') +
+          (shouldFillBuyPrice
+            ? ' · Harga Beli & Pasar diisi otomatis'
+            : ' · Harga Pasar diperbarui (Harga Beli historis tetap)')
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengambil harga pasar.');
@@ -279,29 +437,36 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isValas = categoryType === 'valas';
   const isLot = unitLabel === 'lot';
   const multiplier = isLot ? 100 : 1;
-  const numUnits = Number(units) || 0;
+  const numValasAvailable = Math.max(0, Number(valasAvailableUnits) || 0);
+  const numValasBlocked = Math.max(0, Number(valasBlockedUnits) || 0);
+  const numUnits = isValas ? numValasAvailable + numValasBlocked : Number(units) || 0;
   const numAvgBuy = Number(avgBuyPrice) || 0;
   const numCurrent = Number(currentPrice) || 0;
 
   const isAddingToHolding = Boolean(presetHolding) && holdingActionMode === 'add_position';
+  const prevTotalUnits = presetHolding
+    ? presetHolding.assetClass === 'valas'
+      ? getValasBalanceBreakdown(presetHolding).totalUnits
+      : presetHolding.units
+    : 0;
   const effectiveTotalUnits = isAddingToHolding
-    ? (presetHolding?.units ?? 0) + numUnits
+    ? prevTotalUnits + numUnits
     : numUnits;
 
   const effectiveWeightedAvg = (() => {
     if (!isAddingToHolding || !presetHolding) return numAvgBuy;
-    const totalU = presetHolding.units + numUnits;
+    const totalU = prevTotalUnits + numUnits;
     if (totalU <= 0) return numAvgBuy;
-    return (presetHolding.units * presetHolding.avgBuyPrice + numUnits * numAvgBuy) / totalU;
+    return (prevTotalUnits * presetHolding.avgBuyPrice + numUnits * numAvgBuy) / totalU;
   })();
 
   const effectiveUnits = numUnits * multiplier;
   const costBasisNative = effectiveUnits * numAvgBuy;
   const marketValueNative = effectiveUnits * numCurrent;
 
-  const isValas = categoryType === 'valas';
   const costBasisIdr = isValas
     ? effectiveUnits * (numAvgBuy > 100 ? numAvgBuy : toIDR(numAvgBuy, currency, state.market.usdIdrRate, state.market.sgdIdrRate ?? 11900, state.market.sarIdrRate ?? 4250))
     : toIDR(
@@ -332,7 +497,11 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       return;
     }
     if (numUnits <= 0 && (!presetHolding || holdingActionMode === 'add_position')) {
-      setError('Masukkan jumlah unit / lot yang valid (harus lebih dari 0).');
+      setError(
+        isValas
+          ? 'Masukkan nominal Saldo Tersedia atau Saldo Blokir yang valid (total saldo harus > 0).'
+          : 'Masukkan jumlah unit / lot yang valid (harus lebih dari 0).'
+      );
       return;
     }
 
@@ -352,22 +521,52 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       targetAssetClass = fundSubClass;
     }
 
+    const parsedExpCagr =
+      targetAssetClass === 'valas'
+        ? 0
+        : expectedCagr.trim() !== '' && Number.isFinite(Number(expectedCagr))
+          ? Number(expectedCagr)
+          : (presetHolding?.expectedCagr ?? ASSET_CLASS_MAP[targetAssetClass]?.defaultCagr ?? 10);
+    const parsedHistCagr =
+      targetAssetClass === 'valas'
+        ? 0
+        : historicalCagr.trim() !== '' && Number.isFinite(Number(historicalCagr))
+          ? Number(historicalCagr)
+          : (presetHolding?.historicalCagr ?? parsedExpCagr);
+    const activeValasCurrency =
+      presetHolding && holdingActionMode === 'edit' ? presetHolding.currency : currency;
+    const parsedDivYield =
+      targetAssetClass === 'valas' && activeValasCurrency !== 'USD'
+        ? 0
+        : dividendYield.trim() !== '' && Number.isFinite(Number(dividendYield))
+          ? Number(dividendYield)
+          : 0;
+
     if (presetHolding && holdingActionMode === 'edit') {
+      const editValasAvail = isValas ? numValasAvailable : undefined;
+      const editValasBlocked = isValas ? numValasBlocked : undefined;
       onSubmit({
         mode: 'existing',
         actionType: 'edit_holding',
         holdingId: presetHolding.id,
-        assetClass: presetHolding.assetClass,
+        assetClass: categoryType === 'rdpu' ? fundSubClass : presetHolding.assetClass,
         ticker: ticker.trim().toUpperCase(),
         name: name.trim() || ticker.trim().toUpperCase(),
         currency: presetHolding.currency,
-        units: numUnits > 0 ? numUnits : presetHolding.units,
+        units: isValas
+          ? (editValasAvail ?? 0) + (editValasBlocked ?? 0)
+          : numUnits > 0
+            ? numUnits
+            : presetHolding.units,
+        availableUnits: editValasAvail,
+        blockedUnits: editValasBlocked,
+        blockedNote: isValas ? valasBlockedNote.trim() : undefined,
         unitLabel,
         avgBuyPrice: numAvgBuy > 0 ? numAvgBuy : presetHolding.avgBuyPrice,
         currentPrice: numCurrent > 0 ? numCurrent : presetHolding.currentPrice,
-        expectedCagr: Number(expectedCagr) || presetHolding.expectedCagr,
-        historicalCagr: Number(historicalCagr) || presetHolding.historicalCagr || presetHolding.expectedCagr,
-        dividendYield: Number(dividendYield) || 0,
+        expectedCagr: parsedExpCagr,
+        historicalCagr: parsedHistCagr,
+        dividendYield: parsedDivYield,
         firstPurchasedAt: firstPurchasedAt || presetHolding.firstPurchasedAt || todayStr,
         googleSymbol,
         sourceUrl,
@@ -385,12 +584,15 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       name: name.trim() || ticker.trim().toUpperCase(),
       currency,
       units: numUnits,
+      availableUnits: targetAssetClass === 'valas' ? numValasAvailable : undefined,
+      blockedUnits: targetAssetClass === 'valas' ? numValasBlocked : undefined,
+      blockedNote: targetAssetClass === 'valas' ? valasBlockedNote.trim() : undefined,
       unitLabel,
       avgBuyPrice: numAvgBuy,
       currentPrice: numCurrent,
-      expectedCagr: Number(expectedCagr) || ASSET_CLASS_MAP[targetAssetClass]?.defaultCagr || 10,
-      historicalCagr: Number(historicalCagr) || Number(expectedCagr) || ASSET_CLASS_MAP[targetAssetClass]?.defaultCagr || 10,
-      dividendYield: Number(dividendYield) || 0,
+      expectedCagr: parsedExpCagr,
+      historicalCagr: parsedHistCagr,
+      dividendYield: parsedDivYield,
       firstPurchasedAt: firstPurchasedAt || todayStr,
       walletId: mode === 'new_purchase' ? walletId : undefined,
       note: note.trim(),
@@ -399,6 +601,12 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     });
     onClose();
   };
+
+  const isNavAsset = categoryType === 'rdpu' && isMutualFundNavAsset(fundSubClass);
+  const presetValasBreakdown =
+    presetHolding && presetHolding.assetClass === 'valas'
+      ? getValasBalanceBreakdown(presetHolding)
+      : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm overflow-y-auto">
@@ -424,7 +632,9 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {presetHolding
-                ? `Kepemilikan saat ini: ${presetHolding.units} ${presetHolding.unitLabel} @ ${formatCurrency(presetHolding.avgBuyPrice, presetHolding.currency)}`
+                ? presetValasBreakdown
+                  ? `Total: ${formatCurrency(presetValasBreakdown.totalUnits, presetHolding.currency)} (✓ Tersedia: ${formatCurrency(presetValasBreakdown.availableUnits, presetHolding.currency)} · 🔒 Blokir: ${formatCurrency(presetValasBreakdown.blockedUnits, presetHolding.currency)}) @ ${formatUnitPrice(presetHolding.avgBuyPrice, presetHolding.currency, presetHolding.assetClass)}`
+                  : `Kepemilikan saat ini: ${presetHolding.units} ${presetHolding.unitLabel} @ ${formatUnitPrice(presetHolding.avgBuyPrice, presetHolding.currency, presetHolding.assetClass)}`
                 : 'Catat aset yang sudah dimiliki (saldo awal) atau lakukan pembelian investasi baru'}
             </p>
           </div>
@@ -443,7 +653,12 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           <div className="mt-4 grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
             <button
               type="button"
-              onClick={() => setHoldingActionMode('add_position')}
+              onClick={() => {
+                setHoldingActionMode('add_position');
+                setUnits('');
+                setValasAvailableUnits('');
+                setValasBlockedUnits('0');
+              }}
               className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
                 holdingActionMode === 'add_position'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -457,6 +672,12 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
               onClick={() => {
                 setHoldingActionMode('edit');
                 setUnits(String(presetHolding.units));
+                if (presetHolding.assetClass === 'valas') {
+                  const b = getValasBalanceBreakdown(presetHolding);
+                  setValasAvailableUnits(String(b.availableUnits));
+                  setValasBlockedUnits(String(b.blockedUnits));
+                  setValasBlockedNote(b.blockedNote);
+                }
               }}
               className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
                 holdingActionMode === 'edit'
@@ -602,75 +823,98 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
           )}
 
-          {!presetHolding && categoryType === 'rdpu' && (
+          {categoryType === 'rdpu' && (!presetHolding || holdingActionMode === 'edit') && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Sub-Kelas Instrumen:
-                </span>
-                {(
-                  [
-                    ['rdpu', 'RDPU (Dana Darurat)'],
-                    ['rdpt', 'RDPT (Pend. Tetap)'],
-                    ['rdpo', 'RDPO (Obligasi/Proteksi)'],
-                    ['sukuk', 'Sukuk (SR/ST/Korporasi)'],
-                  ] as const
-                ).map(([subId, subLabel]) => (
-                  <label key={subId} className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <input
-                      type="radio"
-                      name="fundSubClass"
-                      checked={fundSubClass === subId}
-                      onChange={() => {
-                        setFundSubClass(subId);
-                        const match = RDPU_PRESETS.find((p) => p.class === subId);
-                        if (match) {
-                          setTicker(match.ticker);
-                          setName(match.name);
-                          setExpectedCagr(match.cagr);
-                          setHistoricalCagr(match.cagr);
-                          setDividendYield(match.yield);
-                          if (subId === 'sukuk') {
-                            setAvgBuyPrice('1000000');
-                            setCurrentPrice('1000000');
+              {!presetHolding && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Sub-Kelas Instrumen:
+                  </span>
+                  {(
+                    [
+                      ['rdpu', 'RDPU (Dana Darurat)'],
+                      ['rdpt', 'RDPT (Pend. Tetap)'],
+                      ['rdpo', 'RDPO (Obligasi/Proteksi)'],
+                      ['sukuk', 'Sukuk (SR/ST/Korporasi)'],
+                    ] as const
+                  ).map(([subId, subLabel]) => (
+                    <label key={subId} className="flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input
+                        type="radio"
+                        name="fundSubClass"
+                        checked={fundSubClass === subId}
+                        onChange={() => {
+                          setFundSubClass(subId);
+                          const match = MUTUAL_FUND_PRESETS.find((p) => p.assetClass === subId);
+                          if (match) {
+                            setSelectedPresetId(match.id);
+                            setTicker(match.ticker);
+                            setName(match.name);
+                            setCurrency('IDR');
+                            setUnitLabel('unit');
+                            setAvgBuyPrice(String(match.nab));
+                            setCurrentPrice(String(match.nab));
+                            setExpectedCagr(String(match.cagr));
+                            setHistoricalCagr(String(match.cagr));
+                            setDividendYield(String(match.dividendYield));
                           }
-                        }
-                      }}
-                      className="text-emerald-600"
-                    />
-                    <span>{subLabel}</span>
-                  </label>
-                ))}
-              </div>
+                        }}
+                        className="text-emerald-600"
+                      />
+                      <span>{subLabel}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
 
-              <div className="flex flex-wrap gap-1.5">
-                {RDPU_PRESETS.map((p) => (
-                  <button
-                    key={p.ticker}
-                    type="button"
-                    onClick={() => {
-                      setFundSubClass(p.class);
-                      setTicker(p.ticker);
-                      setName(p.name);
-                      setCurrency('IDR');
-                      setUnitLabel('unit');
-                      setExpectedCagr(p.cagr);
-                      setHistoricalCagr(p.cagr);
-                      setDividendYield(p.yield);
-                      if (p.class === 'sukuk') {
-                        setAvgBuyPrice('1000000');
-                        setCurrentPrice('1000000');
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                      ticker === p.ticker
-                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {p.name} ({p.ticker})
-                  </button>
-                ))}
+              <div>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                  Preset Reksa Dana &amp; NAB Terkini (4 Desimal):
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {MUTUAL_FUND_PRESETS.map((p) => {
+                    const isSelected = selectedPresetId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPresetId(p.id);
+                          setFundSubClass(p.assetClass);
+                          setName(p.name);
+                          setCurrency('IDR');
+                          setUnitLabel('unit');
+                          setCurrentPrice(String(p.nab));
+                          setExpectedCagr(String(p.cagr));
+                          setHistoricalCagr(String(p.cagr));
+                          setDividendYield(String(p.dividendYield));
+                          if (!presetHolding || holdingActionMode !== 'edit') {
+                            setTicker(p.ticker);
+                            setAvgBuyPrice(String(p.nab));
+                          }
+                        }}
+                        className={`px-3 py-2 rounded-lg text-left border transition-colors ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                            : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold truncate">{p.name}</span>
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
+                            {p.assetClass}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="truncate">{p.tag}</span>
+                          <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200 shrink-0">
+                            NAB {formatUnitPrice(p.nab, 'IDR', p.assetClass)} · {p.cagr}%
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -715,33 +959,58 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
             </div>
           )}
 
-          {!presetHolding && categoryType === 'valas' && (
-            <div className="flex items-center gap-3 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Pilihan Mata Uang:</span>
-              {(['USD', 'SGD', 'SAR'] as CurrencyCode[]).map((c) => (
-                <label key={c} className="flex items-center gap-1.5 text-xs font-mono font-medium cursor-pointer">
-                  <input
-                    type="radio"
-                    name="valasCurrency"
-                    checked={currency === c}
-                    onChange={() => {
-                      setCurrency(c);
-                      setTicker(c);
-                      setName(`Simpanan Valas ${c}`);
-                      const r =
-                        c === 'USD'
-                          ? state.market.usdIdrRate || 16000
-                          : c === 'SGD'
-                            ? state.market.sgdIdrRate || 11900
-                            : state.market.sarIdrRate || 4250;
-                      setAvgBuyPrice(String(r));
-                      setCurrentPrice(String(r));
-                    }}
-                    className="text-emerald-600"
-                  />
-                  <span>{c}</span>
-                </label>
-              ))}
+          {categoryType === 'valas' && (
+            <div className="space-y-2.5">
+              {!presetHolding && (
+                <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Pilihan Mata Uang (BSI Multicurrency):
+                  </span>
+                  {(['USD', 'SGD', 'SAR'] as CurrencyCode[]).map((c) => (
+                    <label
+                      key={c}
+                      className="flex items-center gap-1.5 text-xs font-mono font-medium cursor-pointer"
+                    >
+                      <input
+                        type="radio"
+                        name="valasCurrency"
+                        checked={currency === c}
+                        onChange={() => {
+                          const spec = getBsiDefaultValasSpec(c, state.market);
+                          setCurrency(c);
+                          setTicker(c);
+                          setName(spec.productName);
+                          setAvgBuyPrice(String(spec.buyRate));
+                          setCurrentPrice(String(spec.sellRate));
+                          setExpectedCagr('0');
+                          setHistoricalCagr('0');
+                          setDividendYield(String(spec.defaultYieldPct));
+                        }}
+                        className="text-emerald-600"
+                      />
+                      <span>{c}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              {(() => {
+                const activeSpec = getBsiDefaultValasSpec(currency, state.market);
+                return (
+                  <div className="rounded-lg border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/70 dark:bg-cyan-950/25 px-3 py-2.5 text-xs">
+                    <p className="font-semibold text-cyan-900 dark:text-cyan-200">
+                      {activeSpec.akadBadge}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-cyan-800/90 dark:text-cyan-300/90">
+                      {currency === 'USD'
+                        ? 'Nilai pasar memakai Kurs Jual/Cair BSI. Estimasi bagi hasil tahunan USD (default 0,50%) dikenakan PPh Final 20% pada kalkulator DJP.'
+                        : currency === 'SGD'
+                          ? 'Nilai pasar memakai Kurs Jual/Cair BSI. Tabungan Multicurrency Wadiah SGD memiliki imbal hasil tetap 0% (bonus sukarela bank).'
+                          : 'Penilaian memakai kurs IDR/SAR aktif tanpa proyeksi dividen.'}
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -794,68 +1063,182 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           )}
 
           {/* Units and Pricing */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {isAddingToHolding
-                  ? '+ Tambahan Unit / Lot'
-                  : categoryType === 'saham_idx'
-                    ? 'Jumlah Lot (1 lot = 100 lbr)'
-                    : categoryType === 'emas'
-                      ? 'Berat Emas (Gram)'
-                      : categoryType === 'valas'
-                        ? `Saldo Valas (${currency})`
+          {categoryType === 'valas' ? (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#009E73] dark:text-[#28C79B] mb-1">
+                    {isAddingToHolding
+                      ? `+ Tambahan Saldo Tersedia (${currency})`
+                      : `Saldo Tersedia (Available) (${currency})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={valasAvailableUnits}
+                    onChange={(e) => setValasAvailableUnits(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full rounded-lg border border-emerald-400/70 dark:border-emerald-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Bebas digunakan, ditransfer, atau dicairkan
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#E69F00] dark:text-amber-400 mb-1">
+                    {isAddingToHolding
+                      ? `+ Tambahan Saldo Blokir (${currency})`
+                      : `Saldo Blokir / Tertahan (Blocked) (${currency})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={valasBlockedUnits}
+                    onChange={(e) => setValasBlockedUnits(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full rounded-lg border border-amber-400/70 dark:border-amber-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Saldo mengendap / tertahan bank (tidak dapat ditarik)
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                <div className="sm:col-span-7">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Catatan / Alasan Blokir (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={valasBlockedNote}
+                    onChange={(e) => setValasBlockedNote(e.target.value)}
+                    placeholder="Mis. Saldo mengendap minimum BSI atau Hold transaksi"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="sm:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 px-3.5 py-2">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                    Total Saldo Valas Otomatis
+                  </span>
+                  <span className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {formatCurrency(numUnits, currency)}
+                  </span>
+                  <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    {formatCurrency(numValasAvailable, currency)} + {formatCurrency(numValasBlocked, currency)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {currency === 'USD' || currency === 'SGD'
+                      ? `Kurs Beli Rata-Rata ${currency} (BSI - IDR)`
+                      : 'Kurs Beli Rata-Rata (IDR)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={avgBuyPrice}
+                    onChange={(e) => setAvgBuyPrice(e.target.value)}
+                    placeholder="0"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {currency === 'USD' || currency === 'SGD'
+                      ? `Kurs Jual/Cair ${currency} Saat Ini (BSI - IDR)`
+                      : 'Kurs Pasar Saat Ini (IDR)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={currentPrice}
+                    onChange={(e) => setCurrentPrice(e.target.value)}
+                    placeholder="0"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {isAddingToHolding
+                    ? '+ Tambahan Unit / Lot'
+                    : categoryType === 'saham_idx'
+                      ? 'Jumlah Lot (1 lot = 100 lbr)'
+                      : categoryType === 'emas'
+                        ? 'Berat Emas (Gram)'
                         : 'Jumlah Lembar / Unit'}
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                required={!presetHolding || holdingActionMode === 'add_position'}
-                value={units}
-                onChange={(e) => setUnits(e.target.value)}
-                placeholder={isAddingToHolding ? 'Misal: 5' : '0'}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-              {categoryType === 'saham_idx' && numUnits > 0 && (
-                <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                  = {(numUnits * 100).toLocaleString('id-ID')} lembar
-                </p>
-              )}
-            </div>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  required={!presetHolding || holdingActionMode === 'add_position'}
+                  value={units}
+                  onChange={(e) => setUnits(e.target.value)}
+                  placeholder={isAddingToHolding ? 'Misal: 5' : '0'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+                {categoryType === 'saham_idx' && numUnits > 0 && (
+                  <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                    = {(numUnits * 100).toLocaleString('id-ID')} lembar
+                  </p>
+                )}
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {categoryType === 'valas' ? 'Kurs Beli Rata-Rata (IDR)' : `Harga Beli / Satuan (${currency})`}
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                required
-                value={avgBuyPrice}
-                onChange={(e) => setAvgBuyPrice(e.target.value)}
-                placeholder="0"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {isNavAsset
+                    ? 'NAB Beli Rata-Rata (IDR)'
+                    : `Harga Beli / Satuan (${currency})`}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step={isNavAsset ? '0.0001' : 'any'}
+                  required
+                  value={avgBuyPrice}
+                  onChange={(e) => setAvgBuyPrice(e.target.value)}
+                  placeholder={isNavAsset ? '1511.4829' : '0'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {categoryType === 'valas' ? 'Kurs Pasar Saat Ini (IDR)' : `Harga Pasar Saat Ini (${currency})`}
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                required
-                value={currentPrice}
-                onChange={(e) => setCurrentPrice(e.target.value)}
-                placeholder="0"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {isNavAsset
+                    ? 'NAB Pasar Saat Ini (IDR)'
+                    : `Harga Pasar Saat Ini (${currency})`}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step={isNavAsset ? '0.0001' : 'any'}
+                  required
+                  value={currentPrice}
+                  onChange={(e) => setCurrentPrice(e.target.value)}
+                  placeholder={isNavAsset ? '1511.4829' : '0'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {isAddingToHolding && presetHolding && numUnits > 0 && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-1.5 text-xs">
@@ -873,7 +1256,11 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                 <div>
                   <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Harga Beli Rata-Rata Baru:</p>
                   <p className="font-bold text-sm">
-                    {formatCurrency(effectiveWeightedAvg, currency)}
+                    {formatUnitPrice(
+                      effectiveWeightedAvg,
+                      currency,
+                      presetHolding?.assetClass ?? (categoryType === 'rdpu' ? fundSubClass : undefined)
+                    )}
                   </p>
                 </div>
               </div>
@@ -900,57 +1287,96 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           )}
 
           {/* CAGR, Dividend & First Purchased Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Tanggal Beli Pertama
-              </label>
-              <input
-                type="date"
-                value={firstPurchasedAt}
-                max={todayStr}
-                onChange={(e) => setFirstPurchasedAt(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
-              />
+          {categoryType === 'valas' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Tanggal Beli / Setor Pertama
+                </label>
+                <input
+                  type="date"
+                  value={firstPurchasedAt}
+                  max={todayStr}
+                  onChange={(e) => setFirstPurchasedAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  {currency === 'USD'
+                    ? 'Estimasi Bagi Hasil Tahunan (%) — Opsional'
+                    : 'Imbal Hasil Akad Wadiah (%)'}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max={currency === 'USD' ? '10' : '0'}
+                  step="0.05"
+                  disabled={currency !== 'USD'}
+                  value={currency === 'USD' ? dividendYield : '0'}
+                  onChange={(e) => setDividendYield(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 disabled:bg-slate-100 disabled:dark:bg-slate-800/60 disabled:text-slate-500"
+                />
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {currency === 'USD'
+                    ? 'Acuan BSI Mudharabah USD: 0,25% – 1,00% p.a. (default 0,50%, PPh Final 20%).'
+                    : 'Dikunci 0% sesuai akad Wadiah (bonus sukarela bank).'}
+                </p>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Target CAGR (%/thn)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={expectedCagr}
-                onChange={(e) => setExpectedCagr(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Tanggal Beli Pertama
+                </label>
+                <input
+                  type="date"
+                  value={firstPurchasedAt}
+                  max={todayStr}
+                  onChange={(e) => setFirstPurchasedAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Target CAGR (%/thn)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={expectedCagr}
+                  onChange={(e) => setExpectedCagr(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  CAGR Historis 3–5Th (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={historicalCagr}
+                  onChange={(e) => setHistoricalCagr(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Dividen / Kupon (%)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={dividendYield}
+                  onChange={(e) => setDividendYield(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                CAGR Historis 3–5Th (%)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={historicalCagr}
-                onChange={(e) => setHistoricalCagr(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Dividen / Kupon (%)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={dividendYield}
-                onChange={(e) => setDividendYield(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">

@@ -112,7 +112,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       ? summary.effectiveMonthlyExpenseIdr
       : state.projection.monthlyExpenseBaseIdr;
   const emergencyMonthsActual =
-    effectiveExpenseBase > 0 ? totals.emergencyCashIdr / effectiveExpenseBase : 0;
+    effectiveExpenseBase > 0 ? totals.totalEmergencyFundIdr / effectiveExpenseBase : 0;
   const zakatSharePct =
     summary.totalExpenseIdr > 0 ? (summary.zakatAndSedekahIdr / summary.totalExpenseIdr) * 100 : 0;
 
@@ -238,7 +238,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {emergencyMonthsActual.toFixed(1)} Bulan
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Kas Darurat: {formatCompactIDR(totals.emergencyCashIdr)}
+              Kas + RDPU: {formatCompactIDR(totals.totalEmergencyFundIdr)}
             </p>
           </div>
 

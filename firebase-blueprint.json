@@ -61,7 +61,7 @@
         },
         "market": {
           "type": "object",
-          "description": "Real-time exchange rate and gold price assumptions."
+          "description": "Real-time exchange rates (including BSI Multicurrency USD/SGD buy & sell rates) and gold price assumptions."
         },
         "projection": {
           "type": "object",
@@ -70,6 +70,10 @@
         "taxSettings": {
           "type": "object",
           "description": "DJP annual investment tax estimation settings (taxYear, PPh 17 bracket, NPWP, dividend reinvestment)."
+        },
+        "investmentPlan": {
+          "type": "object",
+          "description": "Biennial step-up 9-item Sharia investment allocation plan and inflation parameters."
         },
         "createdAt": {
           "type": "string",
@@ -170,7 +174,20 @@
         },
         "units": {
           "type": "number",
-          "description": "Held quantity in unitLabel."
+          "description": "Held quantity in unitLabel (for Valas equals availableUnits + blockedUnits)."
+        },
+        "availableUnits": {
+          "type": "number",
+          "description": "Available/withdrawable Valas units."
+        },
+        "blockedUnits": {
+          "type": "number",
+          "description": "Blocked/held minimum Valas units."
+        },
+        "blockedNote": {
+          "type": "string",
+          "description": "Optional reason or memo for blocked Valas funds.",
+          "maxLength": 200
         },
         "unitLabel": {
           "type": "string",

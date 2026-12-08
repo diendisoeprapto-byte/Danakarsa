@@ -1,6 +1,13 @@
 import React from 'react';
 
-export type ActiveTab = 'overview' | 'wallet' | 'income' | 'expenses' | 'investments' | 'projection';
+export type ActiveTab =
+  | 'overview'
+  | 'wallet'
+  | 'income'
+  | 'expenses'
+  | 'investments'
+  | 'plan'
+  | 'projection';
 
 interface HeaderBarProps {
   activeTab: ActiveTab;
@@ -14,6 +21,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'income', label: 'Pendapatan' },
   { id: 'expenses', label: 'Pengeluaran' },
   { id: 'investments', label: 'Investasi' },
+  { id: 'plan', label: 'Rencana' },
   { id: 'projection', label: 'Proyeksi' },
 ];
 

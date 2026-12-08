@@ -6,6 +6,8 @@ import {
   DjpTaxSummary,
   FinanceAppState,
   InvestmentHolding,
+  InvestmentPlanConfig,
+  InvestmentPlanItem,
   MarketAssumptions,
   ProjectionConfig,
   ProjectionSummary,
@@ -66,7 +68,7 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     label: 'RDPU (Pasar Uang)',
     shortLabel: 'RDPU',
     group: 'Reksa Dana & Sukuk',
-    defaultCagr: 5.2,
+    defaultCagr: 5.15,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
     color: '#475569',
@@ -77,7 +79,7 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     label: 'RDPO (Obligasi/Proteksi)',
     shortLabel: 'RDPO',
     group: 'Reksa Dana & Sukuk',
-    defaultCagr: 7.4,
+    defaultCagr: 6.55,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
     color: '#6366f1',
@@ -88,7 +90,7 @@ export const ASSET_CLASS_LIST: AssetClassMeta[] = [
     label: 'RDPT (Pendapatan Tetap)',
     shortLabel: 'RDPT',
     group: 'Reksa Dana & Sukuk',
-    defaultCagr: 6.8,
+    defaultCagr: 6.55,
     defaultUnitLabel: 'unit',
     defaultCurrency: 'IDR',
     color: '#7c3aed',
@@ -197,11 +199,286 @@ export function formatCurrency(amount: number, currency: CurrencyCode): string {
   return formatIDR(amount);
 }
 
+export function isMutualFundNavAsset(assetClass?: AssetClass): boolean {
+  return assetClass === 'rdpu' || assetClass === 'rdpt' || assetClass === 'rdpo';
+}
+
+export function formatUnitPrice(
+  amount: number,
+  currency: CurrencyCode,
+  assetClass?: AssetClass
+): string {
+  if (assetClass === 'valas') {
+    return formatIDR(amount);
+  }
+  if (currency === 'IDR' && isMutualFundNavAsset(assetClass)) {
+    const abs = Math.abs(amount);
+    const formatted = new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      minimumFractionDigits: 4,
+      maximumFractionDigits: 4,
+    }).format(abs);
+    return amount < 0 ? `-${formatted}` : formatted;
+  }
+  return formatCurrency(amount, currency);
+}
+
+export interface MutualFundPresetSpec {
+  id: string;
+  assetClass: 'rdpu' | 'rdpt' | 'rdpo' | 'sukuk';
+  ticker: string;
+  name: string;
+  nab: number;
+  cagr: number;
+  dividendYield: number;
+  tag: string;
+}
+
+export const MUTUAL_FUND_PRESETS: MutualFundPresetSpec[] = [
+  {
+    id: 'rdpu-majoris-bibit',
+    assetClass: 'rdpu',
+    ticker: 'MPUSI',
+    name: 'Majoris Pasar Uang Syariah Indonesia',
+    nab: 1511.4829,
+    cagr: 4.66,
+    dividendYield: 0,
+    tag: 'Bibit • Pencairan Instan',
+  },
+  {
+    id: 'rdpu-sucor-bsi',
+    assetClass: 'rdpu',
+    ticker: 'SSMMF',
+    name: 'Sucorinvest Sharia Money Market Fund',
+    nab: 1511.45,
+    cagr: 5.15,
+    dividendYield: 0,
+    tag: 'BSI / BYOND',
+  },
+  {
+    id: 'rdpt-sucor-bsi',
+    assetClass: 'rdpt',
+    ticker: 'SSSF-BSI',
+    name: 'Sucorinvest Sharia Sukuk Fund Kelas A',
+    nab: 1302.91,
+    cagr: 6.55,
+    dividendYield: 0,
+    tag: 'BSI / BYOND',
+  },
+  {
+    id: 'rdpo-sucor-bibit',
+    assetClass: 'rdpo',
+    ticker: 'SSSF-BIBIT',
+    name: 'Sucorinvest Sharia Sukuk Fund Kelas A',
+    nab: 1302.14,
+    cagr: 6.55,
+    dividendYield: 0,
+    tag: 'Bibit',
+  },
+  {
+    id: 'sukuk-sr019',
+    assetClass: 'sukuk',
+    ticker: 'SR019',
+    name: 'Sukuk Ritel Negara SR019',
+    nab: 1000000,
+    cagr: 6.4,
+    dividendYield: 6.4,
+    tag: 'SBN Ritel',
+  },
+];
+
+export function resolveMutualFundUpdate(
+  h: InvestmentHolding
+): Partial<InvestmentHolding> | null {
+  const haystack = `${h.ticker} ${h.name}`.toLowerCase();
+
+  if (h.assetClass === 'rdpu') {
+    if (haystack.includes('majoris') || haystack.includes('mpusi')) {
+      const targetName = 'Majoris Pasar Uang Syariah Indonesia';
+      const targetPrice = 1511.4829;
+      if (
+        h.name === targetName &&
+        Math.abs(h.currentPrice - targetPrice) < 0.00005 &&
+        h.expectedCagr === 4.66
+      ) {
+        return null;
+      }
+      return {
+        name: targetName,
+        currentPrice: targetPrice,
+        expectedCagr: 4.66,
+        historicalCagr: 4.66,
+        dividendYield: 0,
+      };
+    }
+    if (haystack.includes('sucor') || haystack.includes('smmf') || haystack.includes('ssmmf')) {
+      const targetName = 'Sucorinvest Sharia Money Market Fund';
+      const targetPrice = 1511.45;
+      if (
+        h.name === targetName &&
+        Math.abs(h.currentPrice - targetPrice) < 0.00005 &&
+        h.expectedCagr === 5.15
+      ) {
+        return null;
+      }
+      return {
+        name: targetName,
+        currentPrice: targetPrice,
+        expectedCagr: 5.15,
+        historicalCagr: 5.15,
+        dividendYield: 0,
+      };
+    }
+  }
+
+  if (h.assetClass === 'rdpt') {
+    const targetName = 'Sucorinvest Sharia Sukuk Fund Kelas A';
+    const targetPrice = 1302.91;
+    if (
+      h.name === targetName &&
+      Math.abs(h.currentPrice - targetPrice) < 0.00005 &&
+      h.expectedCagr === 6.55 &&
+      h.dividendYield === 0
+    ) {
+      return null;
+    }
+    return {
+      name: targetName,
+      currentPrice: targetPrice,
+      expectedCagr: 6.55,
+      historicalCagr: 6.55,
+      dividendYield: 0,
+    };
+  }
+
+  if (h.assetClass === 'rdpo') {
+    const targetName = 'Sucorinvest Sharia Sukuk Fund Kelas A';
+    const targetPrice = 1302.14;
+    if (
+      h.name === targetName &&
+      Math.abs(h.currentPrice - targetPrice) < 0.00005 &&
+      h.expectedCagr === 6.55 &&
+      h.dividendYield === 0
+    ) {
+      return null;
+    }
+    return {
+      name: targetName,
+      currentPrice: targetPrice,
+      expectedCagr: 6.55,
+      historicalCagr: 6.55,
+      dividendYield: 0,
+    };
+  }
+
+  return null;
+}
+
+export function migrateMutualFundHoldings(holdings: InvestmentHolding[]): {
+  holdings: InvestmentHolding[];
+  changed: boolean;
+} {
+  let changed = false;
+  const today = new Date().toISOString().slice(0, 10);
+  const next = holdings.map((h) => {
+    const patch = resolveMutualFundUpdate(h);
+    if (!patch) return h;
+    changed = true;
+    return {
+      ...h,
+      ...patch,
+      updatedAt: today,
+    };
+  });
+  return { holdings: next, changed };
+}
+
 export function formatPct(value: number, showSign = false): string {
   const formatted = `${Math.abs(value).toFixed(2)}%`;
   if (value < 0) return `-${formatted}`;
   if (showSign && value > 0) return `+${formatted}`;
   return formatted;
+}
+
+export function deriveBsiFxRates(midUsd: number, midSgd: number) {
+  const safeUsd = midUsd > 0 ? midUsd : 16000;
+  const safeSgd = midSgd > 0 ? midSgd : 11900;
+  return {
+    bsiUsdBuyRateIdr: Math.round(safeUsd * 1.0045),
+    bsiUsdSellRateIdr: Math.round(safeUsd * 0.9955),
+    bsiSgdBuyRateIdr: Math.round(safeSgd * 1.0045),
+    bsiSgdSellRateIdr: Math.round(safeSgd * 0.9955),
+  };
+}
+
+export function getValasBuyRateIdr(currency: CurrencyCode, market: MarketAssumptions): number {
+  const derived = deriveBsiFxRates(market.usdIdrRate || 16000, market.sgdIdrRate || 11900);
+  if (currency === 'USD') return market.bsiUsdBuyRateIdr || derived.bsiUsdBuyRateIdr;
+  if (currency === 'SGD') return market.bsiSgdBuyRateIdr || derived.bsiSgdBuyRateIdr;
+  if (currency === 'SAR') return market.sarIdrRate || 4250;
+  return 1;
+}
+
+export function getValasSellRateIdr(currency: CurrencyCode, market: MarketAssumptions): number {
+  const derived = deriveBsiFxRates(market.usdIdrRate || 16000, market.sgdIdrRate || 11900);
+  if (currency === 'USD') return market.bsiUsdSellRateIdr || derived.bsiUsdSellRateIdr;
+  if (currency === 'SGD') return market.bsiSgdSellRateIdr || derived.bsiSgdSellRateIdr;
+  if (currency === 'SAR') return market.sarIdrRate || 4250;
+  return 1;
+}
+
+export interface BsiValasSpec {
+  currency: CurrencyCode;
+  productName: string;
+  akadLabel: string;
+  akadBadge: string;
+  buyRate: number;
+  sellRate: number;
+  defaultYieldPct: number;
+  isYieldEditable: boolean;
+}
+
+export function getBsiDefaultValasSpec(
+  currency: CurrencyCode,
+  market: MarketAssumptions
+): BsiValasSpec {
+  const buyRate = getValasBuyRateIdr(currency, market);
+  const sellRate = getValasSellRateIdr(currency, market);
+  if (currency === 'USD') {
+    return {
+      currency: 'USD',
+      productName: 'Tabungan Multicurrency Mudharabah USD (BSI)',
+      akadLabel: 'Akad Mudharabah',
+      akadBadge: 'Akad Mudharabah • Bagi Hasil dihitung dari Total Saldo (Tersedia + Blokir)',
+      buyRate,
+      sellRate,
+      defaultYieldPct: 0.5,
+      isYieldEditable: true,
+    };
+  }
+  if (currency === 'SGD') {
+    return {
+      currency: 'SGD',
+      productName: 'Tabungan Multicurrency Wadiah SGD (BSI)',
+      akadLabel: 'Akad Wadiah',
+      akadBadge: 'Akad Wadiah • Imbal Hasil 0%',
+      buyRate,
+      sellRate,
+      defaultYieldPct: 0,
+      isYieldEditable: false,
+    };
+  }
+  return {
+    currency,
+    productName: `Tabungan Valas ${currency}`,
+    akadLabel: 'Akad Wadiah',
+    akadBadge: `Simpanan Valas ${currency} • Imbal Hasil 0%`,
+    buyRate,
+    sellRate,
+    defaultYieldPct: 0,
+    isYieldEditable: false,
+  };
 }
 
 export function toIDR(
@@ -277,14 +554,68 @@ export function computeHoldingYears(holding: InvestmentHolding): number {
   return diffDays / 365.25;
 }
 
+export interface ValasBalanceBreakdown {
+  availableUnits: number;
+  blockedUnits: number;
+  totalUnits: number;
+  blockedNote: string;
+}
+
+export function getValasBalanceBreakdown(
+  holding: Pick<
+    InvestmentHolding,
+    'assetClass' | 'units' | 'availableUnits' | 'blockedUnits' | 'blockedNote'
+  >
+): ValasBalanceBreakdown {
+  const rawTotal = Math.max(0, Number.isFinite(holding.units) ? holding.units : 0);
+  if (holding.assetClass !== 'valas') {
+    return {
+      availableUnits: rawTotal,
+      blockedUnits: 0,
+      totalUnits: rawTotal,
+      blockedNote: '',
+    };
+  }
+
+  const hasExplicitAvail =
+    typeof holding.availableUnits === 'number' && Number.isFinite(holding.availableUnits);
+  const hasExplicitBlocked =
+    typeof holding.blockedUnits === 'number' && Number.isFinite(holding.blockedUnits);
+
+  let availableUnits = rawTotal;
+  let blockedUnits = 0;
+
+  if (hasExplicitAvail && hasExplicitBlocked) {
+    availableUnits = Math.max(0, holding.availableUnits!);
+    blockedUnits = Math.max(0, holding.blockedUnits!);
+  } else if (hasExplicitBlocked) {
+    blockedUnits = Math.min(rawTotal, Math.max(0, holding.blockedUnits!));
+    availableUnits = Math.max(0, rawTotal - blockedUnits);
+  } else if (hasExplicitAvail) {
+    availableUnits = Math.min(rawTotal, Math.max(0, holding.availableUnits!));
+    blockedUnits = Math.max(0, rawTotal - availableUnits);
+  }
+
+  const totalUnits =
+    hasExplicitAvail && hasExplicitBlocked ? availableUnits + blockedUnits : rawTotal;
+
+  return {
+    availableUnits,
+    blockedUnits,
+    totalUnits,
+    blockedNote: holding.blockedNote?.trim() || '',
+  };
+}
+
 export function getHoldingMetrics(
   holding: InvestmentHolding,
   market: MarketAssumptions,
   transactions: TransactionRecord[] = []
 ) {
   const multiplier = holding.unitLabel === 'lot' ? 100 : 1;
-  const effectiveUnits = holding.units * multiplier;
   const isValas = holding.assetClass === 'valas';
+  const baseUnits = isValas ? getValasBalanceBreakdown(holding).totalUnits : holding.units;
+  const effectiveUnits = baseUnits * multiplier;
   const activeCurrentPrice = holding.currentPrice > 0 ? holding.currentPrice : holding.avgBuyPrice;
 
   const costBasisNative = effectiveUnits * holding.avgBuyPrice;
@@ -337,8 +668,13 @@ export function getHoldingMetrics(
 
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
-  const estimatedAnnualIncomeIdr = isValas ? 0 : marketValueIdr * (holding.dividendYield / 100);
-  const realizedDividendsIdr = isValas ? 0 : getHoldingRealizedDividendsIdr(holding, transactions, market);
+  const effectiveValasYieldPct =
+    isValas && holding.currency !== 'USD' ? 0 : Math.max(0, holding.dividendYield || 0);
+  const estimatedAnnualIncomeIdr = marketValueIdr * (effectiveValasYieldPct / 100);
+  const realizedDividendsIdr =
+    isValas && holding.currency !== 'USD'
+      ? 0
+      : getHoldingRealizedDividendsIdr(holding, transactions, market);
 
   const holdingYears = computeHoldingYears(holding);
   const isUnderOneYear = holdingYears < 1;
@@ -443,9 +779,13 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
   const portfolioWeightedDividendYieldPct =
     totalInvestmentValueIdr > 0 ? (totalAnnualYieldIdr / totalInvestmentValueIdr) * 100 : 0;
 
+  const isExpenseOrPlanInvest = (t: TransactionRecord) =>
+    t.type === 'expense' ||
+    (t.type === 'buy_investment' && t.category.trim().toLowerCase() === 'pembelian investasi');
+
   // Monthly cashflow scoped to the latest active income/expense month when available
   const cashflowMonths = state.transactions
-    .filter((t) => (t.type === 'income' || t.type === 'expense') && t.date.length >= 7)
+    .filter((t) => (t.type === 'income' || isExpenseOrPlanInvest(t)) && t.date.length >= 7)
     .map((t) => t.date.slice(0, 7))
     .sort((a, b) => b.localeCompare(a));
   const activeCashflowMonth = cashflowMonths[0] ?? new Date().toISOString().slice(0, 7);
@@ -459,15 +799,20 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
         .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0)
     : 0;
   const monthlyExpenseIdr = state.transactions
-    .filter((t) => t.type === 'expense' && t.date.startsWith(activeCashflowMonth))
+    .filter((t) => isExpenseOrPlanInvest(t) && t.date.startsWith(activeCashflowMonth))
     .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
   const monthlyInvestedIdr = state.transactions
     .filter((t) => t.type === 'buy_investment' && t.date.startsWith(activeCashflowMonth))
     .reduce((sum, t) => sum + txAmountToIDR(t, state.market), 0);
 
+  const rdpuEmergencyIdr = byAssetClass.rdpu.valueIdr;
+  const totalEmergencyFundIdr = emergencyCashIdr + rdpuEmergencyIdr;
+
   return {
     totalCashIdr,
     emergencyCashIdr,
+    rdpuEmergencyIdr,
+    totalEmergencyFundIdr,
     totalInvestmentCostIdr,
     totalInvestmentValueIdr,
     totalNetWorthIdr,
@@ -525,7 +870,9 @@ export function formatMonthLabel(monthKey: string): string {
 export function getAvailableExpenseMonths(state: FinanceAppState): string[] {
   const set = new Set<string>();
   for (const tx of state.transactions) {
-    if ((tx.type === 'expense' || tx.type === 'income') && tx.date.length >= 7) {
+    const isInvestExpense =
+      tx.type === 'buy_investment' && tx.category.trim().toLowerCase() === 'pembelian investasi';
+    if ((tx.type === 'expense' || tx.type === 'income' || isInvestExpense) && tx.date.length >= 7) {
       set.add(tx.date.slice(0, 7));
     }
   }
@@ -534,7 +881,13 @@ export function getAvailableExpenseMonths(state: FinanceAppState): string[] {
 
 export function getDefaultExpenseMonth(state: FinanceAppState): string {
   const expenseMonths = state.transactions
-    .filter((t) => t.type === 'expense' && t.date.length >= 7)
+    .filter(
+      (t) =>
+        (t.type === 'expense' ||
+          (t.type === 'buy_investment' &&
+            t.category.trim().toLowerCase() === 'pembelian investasi')) &&
+        t.date.length >= 7
+    )
     .map((t) => t.date.slice(0, 7))
     .sort((a, b) => b.localeCompare(a));
   if (expenseMonths.length > 0) return expenseMonths[0];
@@ -563,8 +916,12 @@ export function calculateExpenseSummary(state: FinanceAppState, monthKey: string
   const matchesPeriod = (dateStr: string) =>
     monthKey === 'all' ? true : dateStr.startsWith(monthKey);
 
+  const isRecordedExpense = (t: TransactionRecord) =>
+    t.type === 'expense' ||
+    (t.type === 'buy_investment' && t.category.trim().toLowerCase() === 'pembelian investasi');
+
   const expenses = state.transactions
-    .filter((t) => t.type === 'expense' && matchesPeriod(t.date))
+    .filter((t) => isRecordedExpense(t) && matchesPeriod(t.date))
     .sort((a, b) => b.date.localeCompare(a.date));
 
   const incomes = state.transactions.filter((t) => t.type === 'income' && matchesPeriod(t.date));
@@ -1269,23 +1626,32 @@ export function calculateDjpTaxSummary(
       };
     }
 
-    // valas
-    const valasInterestTax = div * 0.2; // 20% PPh Final bunga deposito valas
+    // valas (BSI Multicurrency: USD Mudharabah kena PPh Final 20%; SGD Wadiah 0%; selisih kurs Rp 0)
+    const estUsdValasYieldIdr = state.holdings
+      .filter((h) => h.assetClass === 'valas' && h.currency === 'USD')
+      .reduce(
+        (sum, h) => sum + getHoldingMetrics(h, state.market, state.transactions).estimatedAnnualIncomeIdr,
+        0
+      );
+    const taxableValasYield = div > 0 ? div : estUsdValasYieldIdr;
+    const valasInterestTax = taxableValasYield * 0.2; // 20% PPh Final bagi hasil Mudharabah USD
     return {
       assetClass: ac,
       label: meta.shortLabel,
-      taxRuleSummary: 'Selisih kurs Rp 0 · Bunga deposito valas 20% PPh Final',
+      taxRuleSummary: 'Selisih kurs Rp 0 · Bagi Hasil Mudharabah USD 20% PPh Final (Wadiah SGD 0%)',
       realizedSalesIdr: sales,
       realizedGainIdr: 0,
-      realizedDividendOrCouponIdr: div,
+      realizedDividendOrCouponIdr: taxableValasYield,
       withheldFinalTaxIdr: valasInterestTax,
       selfPaidTaxIdr: 0,
       totalTaxIdr: valasInterestTax,
       isTaxExempt: valasInterestTax === 0,
       statusNote:
         valasInterestTax > 0
-          ? 'PPh Final 20% dipotong otomatis oleh bank'
-          : 'Apresiasi kurs bukan objek pajak',
+          ? div > 0
+            ? 'PPh Final 20% bagi hasil USD dipotong otomatis oleh BSI'
+            : 'Est. PPh Final 20% dari bagi hasil Mudharabah USD (dipotong BSI)'
+          : 'Apresiasi kurs bukan objek pajak · Wadiah SGD 0%',
     };
   });
 
@@ -1344,3 +1710,248 @@ export function calculateDjpTaxSummary(
     zakatMaalAmountIdr,
   };
 }
+
+export const PLAN_MILESTONE_YEARS = [1, 3, 5, 10, 17, 20] as const;
+
+export function formatPlanCompactIDR(amount: number): string {
+  const sign = amount < 0 ? '-' : '';
+  const abs = Math.abs(amount);
+  if (abs >= 1_000_000_000_000) {
+    return `${sign}Rp ${(abs / 1_000_000_000_000).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 3,
+    })} T`;
+  }
+  if (abs >= 1_000_000_000) {
+    return `${sign}Rp ${(abs / 1_000_000_000).toLocaleString('id-ID', {
+      minimumFractionDigits: 3,
+      maximumFractionDigits: 3,
+    })} Miliar`;
+  }
+  if (abs >= 1_000_000) {
+    return `${sign}Rp ${(abs / 1_000_000).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} Juta`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}Rp ${(abs / 1_000).toLocaleString('id-ID', {
+      maximumFractionDigits: 0,
+    })} Rb`;
+  }
+  return formatIDR(amount);
+}
+
+export function getActiveMonthlyDepositForYear(
+  baseMonthlyIdr: number,
+  stepUpBiennialPct: number,
+  activePlanYear: number
+): number {
+  const safeBase = Math.max(0, baseMonthlyIdr);
+  const g = Math.max(0, stepUpBiennialPct) / 100;
+  const k = Math.max(0, Math.floor((Math.max(1, activePlanYear) - 1) / 2));
+  return Math.round(safeBase * Math.pow(1 + g, k));
+}
+
+export function fvBiennialMonthly(
+  pmt: number,
+  annualReturnPct: number,
+  biennialStepUpPct: number,
+  years: number
+): number {
+  const safePmt = Math.max(0, pmt);
+  const t = Math.max(0, Math.floor(years));
+  if (safePmt === 0 || t === 0) return 0;
+
+  const rAnn = annualReturnPct / 100;
+  const g = Math.max(0, biennialStepUpPct) / 100;
+  const k = Math.floor(t / 2);
+  const rem = t % 2;
+
+  if (Math.abs(rAnn) < 1e-9) {
+    return principalBiennialMonthly(safePmt, biennialStepUpPct, t);
+  }
+
+  const rm = rAnn / 12;
+  const onePlusRm12 = Math.pow(1 + rm, 12);
+  const rEff = onePlusRm12 - 1;
+  const annEq = safePmt * ((onePlusRm12 - 1) / rm);
+
+  const q = (1 + g) / Math.pow(1 + rEff, 2);
+  const geom = Math.abs(q - 1) < 1e-7 ? k : (Math.pow(q, k) - 1) / (q - 1);
+  const fullBlocks =
+    k > 0 ? annEq * (2 + rEff) * Math.pow(1 + rEff, t - 2) * geom : 0;
+  const oddYr = rem === 1 ? annEq * Math.pow(1 + g, k) : 0;
+
+  return fullBlocks + oddYr;
+}
+
+export function principalBiennialMonthly(
+  pmt: number,
+  biennialStepUpPct: number,
+  years: number
+): number {
+  const safePmt = Math.max(0, pmt);
+  const t = Math.max(0, Math.floor(years));
+  if (safePmt === 0 || t === 0) return 0;
+
+  const g = Math.max(0, biennialStepUpPct) / 100;
+  const k = Math.floor(t / 2);
+  const rem = t % 2;
+
+  const fullBlocksYears =
+    k > 0 ? (Math.abs(g) < 1e-9 ? 2 * k : 2 * ((Math.pow(1 + g, k) - 1) / g)) : 0;
+  const oddYear = rem === 1 ? Math.pow(1 + g, k) : 0;
+  return safePmt * 12 * (fullBlocksYears + oddYear);
+}
+
+export interface InvestmentPlanItemResult {
+  item: InvestmentPlanItem;
+  activeMonthlyDepositIdr: number;
+  realizedThisMonthIdr: number;
+  isCompletedThisMonth: boolean;
+  progressPct: number;
+  milestonesNominal: Record<number, number>;
+  milestonesReal: Record<number, number>;
+}
+
+export interface InvestmentPlanSimulationSummary {
+  monthKey: string;
+  year1MonthlyTotalIdr: number;
+  activeMonthlyTotalIdr: number;
+  realizedThisMonthIdr: number;
+  realizedPct: number;
+  completedCount: number;
+  totalItemsCount: number;
+  itemResults: InvestmentPlanItemResult[];
+  totalsNominal: Record<number, number>;
+  totalsReal: Record<number, number>;
+  totalsPrincipal: Record<number, number>;
+  totalsCompoundingGain: Record<number, number>;
+}
+
+export function calculateInvestmentPlanSummary(
+  plan: InvestmentPlanConfig,
+  transactions: TransactionRecord[],
+  market: MarketAssumptions,
+  monthKey = new Date().toISOString().slice(0, 7)
+): InvestmentPlanSimulationSummary {
+  const infl = Math.max(0, plan.inflationPct) / 100;
+  const totalsNominal: Record<number, number> = {};
+  const totalsReal: Record<number, number> = {};
+  const totalsPrincipal: Record<number, number> = {};
+  const totalsCompoundingGain: Record<number, number> = {};
+
+  for (const yr of PLAN_MILESTONE_YEARS) {
+    totalsNominal[yr] = 0;
+    totalsReal[yr] = 0;
+    totalsPrincipal[yr] = 0;
+    totalsCompoundingGain[yr] = 0;
+  }
+
+  let year1MonthlyTotalIdr = 0;
+  let activeMonthlyTotalIdr = 0;
+  let realizedThisMonthIdr = 0;
+  let completedCount = 0;
+
+  const monthlyPlanTxs = transactions.filter((tx) => {
+    if (!tx.date.startsWith(monthKey)) return false;
+    return (
+      tx.type === 'buy_investment' ||
+      (tx.type === 'expense' && tx.category.trim().toLowerCase() === 'pembelian investasi')
+    );
+  });
+
+  const itemResults: InvestmentPlanItemResult[] = plan.items.map((item) => {
+    year1MonthlyTotalIdr += item.monthlyAmountIdr;
+    const activeMonthlyDepositIdr = getActiveMonthlyDepositForYear(
+      item.monthlyAmountIdr,
+      plan.stepUpBiennialPct,
+      plan.activePlanYear
+    );
+    activeMonthlyTotalIdr += activeMonthlyDepositIdr;
+
+    const itemRealized = monthlyPlanTxs
+      .filter((tx) => {
+        const noteTag = `[rencana:${item.id.toLowerCase()}]`;
+        if (tx.note.toLowerCase().includes(noteTag)) return true;
+        if (tx.category.trim().toLowerCase() === 'pembelian investasi') {
+          const txTicker = (tx.ticker || '').toUpperCase();
+          if (txTicker && txTicker === item.ticker.toUpperCase()) return true;
+          if (tx.note.toLowerCase().includes(item.name.toLowerCase())) return true;
+        }
+        return false;
+      })
+      .reduce((sum, tx) => sum + txAmountToIDR(tx, market), 0);
+
+    const cappedOrActual = itemRealized;
+    realizedThisMonthIdr += cappedOrActual;
+    const isCompletedThisMonth =
+      activeMonthlyDepositIdr > 0 && cappedOrActual >= activeMonthlyDepositIdr * 0.98;
+    if (isCompletedThisMonth) completedCount += 1;
+
+    const progressPct =
+      activeMonthlyDepositIdr > 0
+        ? Math.min(100, (cappedOrActual / activeMonthlyDepositIdr) * 100)
+        : 0;
+
+    const milestonesNominal: Record<number, number> = {};
+    const milestonesReal: Record<number, number> = {};
+
+    for (const yr of PLAN_MILESTONE_YEARS) {
+      const nom = fvBiennialMonthly(
+        item.monthlyAmountIdr,
+        item.assumedCagrPct,
+        plan.stepUpBiennialPct,
+        yr
+      );
+      const real = nom / Math.pow(1 + infl, yr);
+      const princ = principalBiennialMonthly(
+        item.monthlyAmountIdr,
+        plan.stepUpBiennialPct,
+        yr
+      );
+      milestonesNominal[yr] = nom;
+      milestonesReal[yr] = real;
+
+      totalsNominal[yr] += nom;
+      totalsReal[yr] += real;
+      totalsPrincipal[yr] += princ;
+    }
+
+    return {
+      item,
+      activeMonthlyDepositIdr,
+      realizedThisMonthIdr: cappedOrActual,
+      isCompletedThisMonth,
+      progressPct,
+      milestonesNominal,
+      milestonesReal,
+    };
+  });
+
+  for (const yr of PLAN_MILESTONE_YEARS) {
+    totalsCompoundingGain[yr] = Math.max(0, totalsNominal[yr] - totalsPrincipal[yr]);
+  }
+
+  const realizedPct =
+    activeMonthlyTotalIdr > 0
+      ? Math.min(100, (realizedThisMonthIdr / activeMonthlyTotalIdr) * 100)
+      : 0;
+
+  return {
+    monthKey,
+    year1MonthlyTotalIdr,
+    activeMonthlyTotalIdr,
+    realizedThisMonthIdr,
+    realizedPct,
+    completedCount,
+    totalItemsCount: plan.items.length,
+    itemResults,
+    totalsNominal,
+    totalsReal,
+    totalsPrincipal,
+    totalsCompoundingGain,
+  };
+}
+

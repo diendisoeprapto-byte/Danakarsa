@@ -6,10 +6,14 @@ import {
   ASSET_CLASS_MAP,
   calculateDjpTaxSummary,
   calculatePortfolioTotals,
+  deriveBsiFxRates,
   formatCurrency,
   formatIDR,
   formatPct,
+  formatUnitPrice,
   getHoldingMetrics,
+  getValasBalanceBreakdown,
+  isMutualFundNavAsset,
 } from '../utils/financeMath';
 import { DonutChart3D } from './DonutChart3D';
 
@@ -28,11 +32,15 @@ interface InvestmentsViewProps {
     usdIdrRate: number,
     sgdIdrRate: number,
     sarIdrRate: number,
+    bsiUsdBuyRateIdr: number,
+    bsiUsdSellRateIdr: number,
+    bsiSgdBuyRateIdr: number,
+    bsiSgdSellRateIdr: number,
     goldAntamBuybackPriceIdr: number,
     goldAntamRetailPriceIdr: number,
     eGoldBsiBuybackPriceIdr: number,
     eGoldBsiRetailPriceIdr: number,
-    syncGoldHoldings: boolean
+    syncGoldAndValas: boolean
   ) => void;
   onUpdateTaxSettings: (next: TaxSettings) => void;
 }
@@ -57,9 +65,22 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showSptAssets, setShowSptAssets] = useState(false);
 
+  const initialDerivedBsi = deriveBsiFxRates(state.market.usdIdrRate, state.market.sgdIdrRate || 11900);
   const [usdInput, setUsdInput] = useState(String(state.market.usdIdrRate));
   const [sgdInput, setSgdInput] = useState(String(state.market.sgdIdrRate || 11900));
   const [sarInput, setSarInput] = useState(String(state.market.sarIdrRate || 4250));
+  const [bsiUsdBuyInput, setBsiUsdBuyInput] = useState(
+    String(state.market.bsiUsdBuyRateIdr || initialDerivedBsi.bsiUsdBuyRateIdr)
+  );
+  const [bsiUsdSellInput, setBsiUsdSellInput] = useState(
+    String(state.market.bsiUsdSellRateIdr || initialDerivedBsi.bsiUsdSellRateIdr)
+  );
+  const [bsiSgdBuyInput, setBsiSgdBuyInput] = useState(
+    String(state.market.bsiSgdBuyRateIdr || initialDerivedBsi.bsiSgdBuyRateIdr)
+  );
+  const [bsiSgdSellInput, setBsiSgdSellInput] = useState(
+    String(state.market.bsiSgdSellRateIdr || initialDerivedBsi.bsiSgdSellRateIdr)
+  );
   const [antamBuybackInput, setAntamBuybackInput] = useState(
     String(state.market.goldAntamBuybackPriceIdr || 1540000)
   );
@@ -75,9 +96,14 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [marketSavedMsg, setMarketSavedMsg] = useState('');
 
   useEffect(() => {
+    const derived = deriveBsiFxRates(state.market.usdIdrRate, state.market.sgdIdrRate || 11900);
     setUsdInput(String(Math.round(state.market.usdIdrRate)));
     setSgdInput(String(Math.round(state.market.sgdIdrRate || 11900)));
     setSarInput(String(Math.round(state.market.sarIdrRate || 4250)));
+    setBsiUsdBuyInput(String(Math.round(state.market.bsiUsdBuyRateIdr || derived.bsiUsdBuyRateIdr)));
+    setBsiUsdSellInput(String(Math.round(state.market.bsiUsdSellRateIdr || derived.bsiUsdSellRateIdr)));
+    setBsiSgdBuyInput(String(Math.round(state.market.bsiSgdBuyRateIdr || derived.bsiSgdBuyRateIdr)));
+    setBsiSgdSellInput(String(Math.round(state.market.bsiSgdSellRateIdr || derived.bsiSgdSellRateIdr)));
     setAntamBuybackInput(String(Math.round(state.market.goldAntamBuybackPriceIdr || 1540000)));
     setAntamRetailInput(String(Math.round(state.market.goldAntamRetailPriceIdr || 1585000)));
     setBsiBuybackInput(String(Math.round(state.market.eGoldBsiBuybackPriceIdr || 1535000)));
@@ -86,6 +112,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     state.market.usdIdrRate,
     state.market.sgdIdrRate,
     state.market.sarIdrRate,
+    state.market.bsiUsdBuyRateIdr,
+    state.market.bsiUsdSellRateIdr,
+    state.market.bsiSgdBuyRateIdr,
+    state.market.bsiSgdSellRateIdr,
     state.market.goldAntamBuybackPriceIdr,
     state.market.goldAntamRetailPriceIdr,
     state.market.eGoldBsiBuybackPriceIdr,
@@ -116,16 +146,38 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     setEditingPriceId(null);
   };
 
-  const handleApplyMarket = (syncGold: boolean) => {
+  const handleApplyMarket = (syncGoldAndValas: boolean) => {
     const usd = Math.max(1000, Number(usdInput) || state.market.usdIdrRate);
     const sgd = Math.max(1000, Number(sgdInput) || state.market.sgdIdrRate || 11900);
     const sar = Math.max(500, Number(sarInput) || state.market.sarIdrRate || 4250);
+    const derived = deriveBsiFxRates(usd, sgd);
+    const bsiUsdBuy = Math.max(1000, Number(bsiUsdBuyInput) || derived.bsiUsdBuyRateIdr);
+    const bsiUsdSell = Math.max(1000, Number(bsiUsdSellInput) || derived.bsiUsdSellRateIdr);
+    const bsiSgdBuy = Math.max(1000, Number(bsiSgdBuyInput) || derived.bsiSgdBuyRateIdr);
+    const bsiSgdSell = Math.max(1000, Number(bsiSgdSellInput) || derived.bsiSgdSellRateIdr);
     const antamBb = Math.max(100000, Number(antamBuybackInput) || state.market.goldAntamBuybackPriceIdr);
     const antamRt = Math.max(100000, Number(antamRetailInput) || state.market.goldAntamRetailPriceIdr);
     const bsiBb = Math.max(100000, Number(bsiBuybackInput) || state.market.eGoldBsiBuybackPriceIdr);
     const bsiRt = Math.max(100000, Number(bsiRetailInput) || state.market.eGoldBsiRetailPriceIdr);
-    onUpdateMarket(usd, sgd, sar, antamBb, antamRt, bsiBb, bsiRt, syncGold);
-    setMarketSavedMsg(syncGold ? 'Kurs & acuan harga emas diperbarui' : 'Asumsi kurs & pasar disimpan');
+    onUpdateMarket(
+      usd,
+      sgd,
+      sar,
+      bsiUsdBuy,
+      bsiUsdSell,
+      bsiSgdBuy,
+      bsiSgdSell,
+      antamBb,
+      antamRt,
+      bsiBb,
+      bsiRt,
+      syncGoldAndValas
+    );
+    setMarketSavedMsg(
+      syncGoldAndValas
+        ? 'Kurs cair BSI, valas & acuan emas diterapkan ke portofolio'
+        : 'Asumsi kurs & pasar disimpan'
+    );
     setTimeout(() => setMarketSavedMsg(''), 2500);
   };
 
@@ -304,7 +356,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Kurs 1 USD (Dolar AS)
+                      Kurs Tengah 1 USD
                     </label>
                     <div className="relative">
                       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">Rp</span>
@@ -321,7 +373,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Kurs 1 SGD (Dolar SG)
+                      Kurs Tengah 1 SGD
                     </label>
                     <div className="relative">
                       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">Rp</span>
@@ -354,6 +406,98 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                   </div>
                 </div>
 
+                {/* Acuan Kurs Tabungan Multicurrency BSI (BYOND by BSI) */}
+                <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-cyan-800 dark:text-cyan-300">
+                      Tabungan Multicurrency BSI (BYOND by BSI)
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                      Beli vs Jual/Cair
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                          USD (BSI)
+                        </span>
+                        <span className="text-[10px] text-cyan-700 dark:text-cyan-400">
+                          Akad Mudharabah
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
+                            Kurs Beli USD (BSI)
+                          </label>
+                          <input
+                            type="number"
+                            min="1000"
+                            step="10"
+                            value={bsiUsdBuyInput}
+                            onChange={(e) => setBsiUsdBuyInput(e.target.value)}
+                            className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
+                            Kurs Jual/Cair USD
+                          </label>
+                          <input
+                            type="number"
+                            min="1000"
+                            step="10"
+                            value={bsiUsdSellInput}
+                            onChange={(e) => setBsiUsdSellInput(e.target.value)}
+                            className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                          SGD (BSI)
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Akad Wadiah · 0%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
+                            Kurs Beli SGD (BSI)
+                          </label>
+                          <input
+                            type="number"
+                            min="1000"
+                            step="10"
+                            value={bsiSgdBuyInput}
+                            onChange={(e) => setBsiSgdBuyInput(e.target.value)}
+                            className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
+                            Kurs Jual/Cair SGD
+                          </label>
+                          <input
+                            type="number"
+                            min="1000"
+                            step="10"
+                            value={bsiSgdSellInput}
+                            onChange={(e) => setBsiSgdSellInput(e.target.value)}
+                            className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Sumber Kurs Aktif & Waktu Update */}
                 <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 text-[11px] space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -369,7 +513,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                     </div>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Live Feed: open.er-api.com · Fallback: cdn.jsdelivr.net · Tersimpan otomatis di LocalStorage untuk referensi offline.
+                    Kurs Jual/Cair BSI dipakai untuk Nilai Pasar Saat Ini kepemilikan Valas; dapat disesuaikan manual per aplikasi BYOND by BSI.
                   </p>
                 </div>
               </div>
@@ -467,7 +611,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                 onClick={() => handleApplyMarket(true)}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:opacity-90 min-h-[38px] whitespace-nowrap"
               >
-                <span>Terapkan ke Emas</span>
+                <span>Terapkan ke Emas &amp; Valas</span>
               </button>
             </div>
             {marketSavedMsg && (
@@ -609,10 +753,39 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         )}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                        {h.units.toLocaleString('id-ID', { maximumFractionDigits: 4 })} {h.unitLabel}
+                        {h.assetClass === 'valas' ? (
+                          (() => {
+                            const valasBal = getValasBalanceBreakdown(h);
+                            return (
+                              <div className="space-y-0.5">
+                                <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                  Total: {formatCurrency(valasBal.totalUnits, h.currency)}
+                                </p>
+                                <p className="text-[11px] leading-snug">
+                                  <span className="font-semibold text-[#009E73] dark:text-[#28C79B]">
+                                    ✓ Tersedia: {formatCurrency(valasBal.availableUnits, h.currency)}
+                                  </span>
+                                  <span className="text-slate-400 mx-1">•</span>
+                                  <span className="font-semibold text-[#E69F00] dark:text-amber-400">
+                                    🔒 Blokir: {formatCurrency(valasBal.blockedUnits, h.currency)}
+                                  </span>
+                                </p>
+                                {valasBal.blockedNote && (
+                                  <p className="text-[10px] text-slate-500 dark:text-slate-400 italic truncate max-w-[220px] ml-auto">
+                                    {valasBal.blockedNote}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <>
+                            {h.units.toLocaleString('id-ID', { maximumFractionDigits: 4 })} {h.unitLabel}
+                          </>
+                        )}
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {formatCurrency(h.avgBuyPrice, h.currency)}
+                        {formatUnitPrice(h.avgBuyPrice, h.currency, h.assetClass)}
                       </td>
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
                         {isEditing ? (
@@ -620,7 +793,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                             <input
                               type="number"
                               min="0"
-                              step="any"
+                              step={isMutualFundNavAsset(h.assetClass) ? '0.0001' : 'any'}
                               value={priceDraft}
                               onChange={(e) => setPriceDraft(e.target.value)}
                               className="w-24 rounded border border-emerald-600 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-slate-100"
@@ -643,7 +816,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                               }}
                               className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-900 dark:text-slate-100 hover:text-emerald-700 dark:hover:text-emerald-400"
                             >
-                              <span>{formatCurrency(h.currentPrice, h.currency)}</span>
+                              <span>{formatUnitPrice(h.currentPrice, h.currency, h.assetClass)}</span>
                               <Pencil className="w-3 h-3 text-slate-400" />
                             </button>
                             {typeof h.dayChangePct === 'number' && (
@@ -722,7 +895,33 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                       </td>
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
                         {h.assetClass === 'valas' ? (
-                          <span className="text-slate-400 font-mono">-</span>
+                          h.currency === 'USD' ? (
+                            <>
+                              <p className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                                {h.dividendYield.toFixed(2)}%
+                              </p>
+                              <p className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400">
+                                Mudharabah BSI
+                              </p>
+                              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                Est {formatIDR(m.estimatedAnnualIncomeIdr)}/thn
+                              </p>
+                              {m.realizedDividendsIdr > 0 && (
+                                <p className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                                  Masuk {formatIDR(m.realizedDividendsIdr)}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <p className="text-xs font-mono tabular-nums font-semibold text-slate-500 dark:text-slate-400">
+                                0%
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Wadiah (Bonus Bank)
+                              </p>
+                            </>
+                          )
                         ) : (
                           <>
                             <p className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
@@ -745,9 +944,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                             type="button"
                             onClick={() => onOpenAssetModal(h.assetClass, h)}
                             className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            title="Tambah Unit / Rata-rata"
+                            title="Tambah Unit atau Edit Aset"
                           >
-                            + Tambah Unit
+                            + Tambah / Edit
                           </button>
                           <button
                             type="button"

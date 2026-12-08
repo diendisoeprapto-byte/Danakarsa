@@ -310,6 +310,8 @@ function buildSymbolCandidates(ticker: string, assetClass?: string): string[] {
     case 'emas':
     case 'e_emas':
       return ['GCW00:COMEX'];
+    case 'valas':
+      return [`${clean}-IDR`];
     default:
       return [`${clean}:IDX`, `${clean}:NASDAQ`, `${clean}:NYSE`, `${clean}:NYSEARCA`];
   }
@@ -565,23 +567,34 @@ async function resolveGoogleFinanceQuote(
     const prev = yahoo.prevClose ?? yahoo.price;
     const change = yahoo.price - prev;
     const changePct = prev > 0 ? (change / prev) * 100 : 0;
+    const isValas = assetClass === 'valas';
     return {
       ticker: clean,
       googleSymbol: toYahooSymbol(clean, assetClass) ?? clean,
       name: yahoo.name || clean,
-      exchange: assetClass === 'saham_idx' ? 'IDX' : 'US',
-      currency: assetClass === 'saham_idx' ? 'IDR' : 'USD',
-      price: yahoo.price,
+      exchange: assetClass === 'saham_idx' ? 'IDX' : isValas ? 'FX' : 'US',
+      currency: assetClass === 'saham_idx' || isValas ? 'IDR' : 'USD',
+      price: isValas ? Math.round(yahoo.price) : yahoo.price,
       change,
       changePct,
       prevClose: yahoo.prevClose ?? null,
-      dividendYield: yahoo.dividendYield,
-      historicalCagr: yahoo.historicalCagr,
+      dividendYield: isValas ? (clean === 'USD' ? 0.5 : 0) : yahoo.dividendYield,
+      historicalCagr: isValas ? 0 : yahoo.historicalCagr,
       source: 'Yahoo Finance',
       sourceUrl: `https://finance.yahoo.com/quote/${encodeURIComponent(
         toYahooSymbol(clean, assetClass) ?? clean
       )}`,
       fetchedAt: new Date().toISOString(),
+    };
+  }
+  if (quote && assetClass === 'valas') {
+    const clean = sanitizeTicker(ticker);
+    return {
+      ...quote,
+      currency: 'IDR',
+      price: Math.round(quote.price),
+      dividendYield: clean === 'USD' ? 0.5 : 0,
+      historicalCagr: 0,
     };
   }
   return quote;

@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { DEFAULT_FINANCE_STATE } from '../data/defaultState';
+import { DEFAULT_FINANCE_STATE, DEFAULT_INVESTMENT_PLAN } from '../data/defaultState';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AssetClass,
@@ -22,6 +22,8 @@ import {
   CurrencyCode,
   FinanceAppState,
   InvestmentHolding,
+  InvestmentPlanConfig,
+  InvestmentPlanItem,
   MarketAssumptions,
   ProjectionConfig,
   TaxSettings,
@@ -29,6 +31,12 @@ import {
   WalletAccount,
 } from '../types/finance';
 import type { TransactionSubmitPayload } from '../components/TransactionModal';
+import {
+  deriveBsiFxRates,
+  getValasBalanceBreakdown,
+  getValasSellRateIdr,
+  resolveMutualFundUpdate,
+} from '../utils/financeMath';
 
 const ASSET_CLASSES: AssetClass[] = [
   'saham_idx',
@@ -79,20 +87,54 @@ function sanitizeAssetMap(
 }
 
 function sanitizeMarket(market: MarketAssumptions): Record<string, unknown> {
+  const usdIdrRate = clampNum(
+    market.usdIdrRate,
+    1,
+    1_000_000,
+    DEFAULT_FINANCE_STATE.market.usdIdrRate
+  );
+  const sgdIdrRate = clampNum(
+    market.sgdIdrRate ?? 11900,
+    1,
+    1_000_000,
+    DEFAULT_FINANCE_STATE.market.sgdIdrRate
+  );
+  const sarIdrRate = clampNum(
+    market.sarIdrRate ?? 4250,
+    1,
+    1_000_000,
+    DEFAULT_FINANCE_STATE.market.sarIdrRate
+  );
+  const derivedBsi = deriveBsiFxRates(usdIdrRate, sgdIdrRate);
   const clean: Record<string, unknown> = {
-    usdIdrRate: clampNum(market.usdIdrRate, 1, 1_000_000, DEFAULT_FINANCE_STATE.market.usdIdrRate),
-    sgdIdrRate: clampNum(
-      market.sgdIdrRate ?? 11900,
+    usdIdrRate,
+    sgdIdrRate,
+    sarIdrRate,
+    bsiUsdBuyRateIdr: clampNum(
+      market.bsiUsdBuyRateIdr ?? derivedBsi.bsiUsdBuyRateIdr,
       1,
       1_000_000,
-      DEFAULT_FINANCE_STATE.market.sgdIdrRate
+      derivedBsi.bsiUsdBuyRateIdr
     ),
-    sarIdrRate: clampNum(
-      market.sarIdrRate ?? 4250,
+    bsiUsdSellRateIdr: clampNum(
+      market.bsiUsdSellRateIdr ?? derivedBsi.bsiUsdSellRateIdr,
       1,
       1_000_000,
-      DEFAULT_FINANCE_STATE.market.sarIdrRate
+      derivedBsi.bsiUsdSellRateIdr
     ),
+    bsiSgdBuyRateIdr: clampNum(
+      market.bsiSgdBuyRateIdr ?? derivedBsi.bsiSgdBuyRateIdr,
+      1,
+      1_000_000,
+      derivedBsi.bsiSgdBuyRateIdr
+    ),
+    bsiSgdSellRateIdr: clampNum(
+      market.bsiSgdSellRateIdr ?? derivedBsi.bsiSgdSellRateIdr,
+      1,
+      1_000_000,
+      derivedBsi.bsiSgdSellRateIdr
+    ),
+    bsiFxManualOverride: Boolean(market.bsiFxManualOverride ?? false),
     goldAntamBuybackPriceIdr: clampNum(
       market.goldAntamBuybackPriceIdr ?? DEFAULT_FINANCE_STATE.market.goldAntamBuybackPriceIdr,
       1,
@@ -214,6 +256,43 @@ function sanitizeTaxSettings(t?: TaxSettings): Record<string, unknown> {
   };
 }
 
+function sanitizeInvestmentPlan(plan?: InvestmentPlanConfig): InvestmentPlanConfig {
+  const def = DEFAULT_INVESTMENT_PLAN;
+  const rawItems = Array.isArray(plan?.items) && plan.items.length > 0 ? plan.items : def.items;
+  const cleanItems: InvestmentPlanItem[] = rawItems.slice(0, 20).map((raw, idx) => {
+    const fallback = def.items[idx] ?? def.items[0];
+    const ac = ASSET_CLASSES.includes(raw.assetClass) ? raw.assetClass : fallback.assetClass;
+    const validUnits: InvestmentHolding['unitLabel'][] = ['lembar', 'lot', 'unit', 'gram', 'share'];
+    const unitLabel = validUnits.includes(raw.unitLabel) ? raw.unitLabel : fallback.unitLabel;
+    return {
+      id: clampStr(raw.id, 40, fallback.id),
+      code: clampStr(raw.code, 16, fallback.code),
+      name: clampStr(raw.name, 120, fallback.name),
+      platform: clampStr(raw.platform, 60, fallback.platform),
+      categoryLabel: clampStr(raw.categoryLabel, 60, fallback.categoryLabel),
+      assetClass: ac,
+      ticker: clampStr(raw.ticker, 24, fallback.ticker).toUpperCase(),
+      productFullName: clampStr(raw.productFullName, 140, fallback.productFullName),
+      currency: sanitizeCurrency(raw.currency),
+      unitLabel,
+      monthlyAmountIdr: clampNum(raw.monthlyAmountIdr, 0, 100_000_000_000, fallback.monthlyAmountIdr),
+      assumedCagrPct: clampNum(raw.assumedCagrPct, -100, 200, fallback.assumedCagrPct),
+      defaultDividendYieldPct: clampNum(
+        raw.defaultDividendYieldPct,
+        0,
+        100,
+        fallback.defaultDividendYieldPct
+      ),
+    };
+  });
+  return {
+    stepUpBiennialPct: clampNum(plan?.stepUpBiennialPct, 0, 100, def.stepUpBiennialPct),
+    inflationPct: clampNum(plan?.inflationPct, 0, 50, def.inflationPct),
+    activePlanYear: Math.round(clampNum(plan?.activePlanYear, 1, 50, def.activePlanYear)),
+    items: cleanItems,
+  };
+}
+
 function buildWalletWritePayload(
   uid: string,
   w: Omit<WalletAccount, 'id'>,
@@ -254,6 +333,15 @@ function buildHoldingWritePayload(
     priceUpdatedDate: clampStr(h.updatedAt, 20, new Date().toISOString().slice(0, 10)),
     updatedAt: serverTimestamp(),
   };
+  if (typeof h.availableUnits === 'number' && Number.isFinite(h.availableUnits)) {
+    payload.availableUnits = clampNum(h.availableUnits, 0, 100_000_000_000, 0);
+  }
+  if (typeof h.blockedUnits === 'number' && Number.isFinite(h.blockedUnits)) {
+    payload.blockedUnits = clampNum(h.blockedUnits, 0, 100_000_000_000, 0);
+  }
+  if (typeof h.blockedNote === 'string' && h.blockedNote.trim()) {
+    payload.blockedNote = clampStr(h.blockedNote, 200);
+  }
   if (typeof h.historicalCagr === 'number' && Number.isFinite(h.historicalCagr)) {
     payload.historicalCagr = clampNum(h.historicalCagr, -100, 200, h.expectedCagr);
   }
@@ -391,6 +479,7 @@ export async function ensureUserDocument(user: User): Promise<void> {
         market: sanitizeMarket(DEFAULT_FINANCE_STATE.market),
         projection: sanitizeProjection(DEFAULT_FINANCE_STATE.projection),
         taxSettings: sanitizeTaxSettings(DEFAULT_FINANCE_STATE.taxSettings),
+        investmentPlan: sanitizeInvestmentPlan(DEFAULT_INVESTMENT_PLAN),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -405,6 +494,7 @@ export interface CloudSyncCallbacks {
     market: MarketAssumptions;
     projection: ProjectionConfig;
     taxSettings: TaxSettings;
+    investmentPlan: InvestmentPlanConfig;
     seeded: boolean;
   }) => void;
   onWallets: (wallets: WalletAccount[]) => void;
@@ -422,11 +512,20 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
     (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
+      const rawMarket = {
+        ...DEFAULT_FINANCE_STATE.market,
+        ...(d.market ?? {}),
+      };
+      const derivedBsi = deriveBsiFxRates(rawMarket.usdIdrRate, rawMarket.sgdIdrRate);
       callbacks.onConfig({
         seeded: Boolean(d.seeded),
         market: {
-          ...DEFAULT_FINANCE_STATE.market,
-          ...(d.market ?? {}),
+          ...rawMarket,
+          bsiUsdBuyRateIdr: d.market?.bsiUsdBuyRateIdr ?? derivedBsi.bsiUsdBuyRateIdr,
+          bsiUsdSellRateIdr: d.market?.bsiUsdSellRateIdr ?? derivedBsi.bsiUsdSellRateIdr,
+          bsiSgdBuyRateIdr: d.market?.bsiSgdBuyRateIdr ?? derivedBsi.bsiSgdBuyRateIdr,
+          bsiSgdSellRateIdr: d.market?.bsiSgdSellRateIdr ?? derivedBsi.bsiSgdSellRateIdr,
+          bsiFxManualOverride: Boolean(d.market?.bsiFxManualOverride ?? false),
         },
         projection: {
           ...DEFAULT_FINANCE_STATE.projection,
@@ -449,6 +548,9 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
           goldHasNpwp: true,
           ...(d.taxSettings ?? {}),
         },
+        investmentPlan: sanitizeInvestmentPlan(
+          d.investmentPlan as InvestmentPlanConfig | undefined
+        ),
       });
     },
     (error) => {
@@ -494,6 +596,9 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
           currency: d.currency,
           units: Number(d.units ?? 0),
           unitLabel: d.unitLabel,
+          availableUnits: typeof d.availableUnits === 'number' ? Number(d.availableUnits) : undefined,
+          blockedUnits: typeof d.blockedUnits === 'number' ? Number(d.blockedUnits) : undefined,
+          blockedNote: typeof d.blockedNote === 'string' ? d.blockedNote : undefined,
           avgBuyPrice: Number(d.avgBuyPrice ?? 0),
           currentPrice: Number(d.currentPrice ?? 0),
           expectedCagr: Number(d.expectedCagr ?? 0),
@@ -572,7 +677,7 @@ export function subscribeUserFinanceData(uid: string, callbacks: CloudSyncCallba
 export async function seedStarterCloudPortfolio(uid: string): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
   const starterWallets = DEFAULT_FINANCE_STATE.wallets.slice(0, 2); // 2 docs: w-main, w-emergency
-  const starterTickers = ['BBCA', 'AAPL', 'VOO', 'SMMF', 'E-EMAS'];
+  const starterTickers = ['BBCA', 'AAPL', 'VOO', 'SSMMF', 'E-EMAS'];
   const starterHoldings = starterTickers
     .map((t) => DEFAULT_FINANCE_STATE.holdings.find((h) => h.ticker === t))
     .filter((h): h is InvestmentHolding => Boolean(h)); // 5 docs
@@ -715,6 +820,7 @@ export async function replaceCloudPortfolioState(
         market: sanitizeMarket(nextState.market),
         projection: sanitizeProjection(nextState.projection),
         taxSettings: sanitizeTaxSettings(nextState.taxSettings),
+        investmentPlan: sanitizeInvestmentPlan(nextState.investmentPlan),
         updatedAt: serverTimestamp(),
       })
     );
@@ -841,7 +947,7 @@ export async function deleteCloudHolding(uid: string, holdingId: string): Promis
 export async function saveCloudMarketSettings(
   uid: string,
   market: MarketAssumptions,
-  goldHoldingsToSync?: InvestmentHolding[]
+  holdingsToSync?: InvestmentHolding[]
 ): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
   const path = `users/${safeUid}/config/main`;
@@ -856,8 +962,8 @@ export async function saveCloudMarketSettings(
       },
       { merge: true }
     );
-    if (goldHoldingsToSync && goldHoldingsToSync.length > 0) {
-      for (const h of goldHoldingsToSync) {
+    if (holdingsToSync && holdingsToSync.length > 0) {
+      for (const h of holdingsToSync) {
         if (h.assetClass === 'emas') {
           batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), {
             currentPrice: clampNum(
@@ -877,6 +983,14 @@ export async function saveCloudMarketSettings(
               10_000_000_000,
               h.currentPrice
             ),
+            priceUpdatedDate: today,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (h.assetClass === 'valas') {
+          const sellRate = getValasSellRateIdr(h.currency, market);
+          batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(h.id, 'h')), {
+            currentPrice: clampNum(sellRate, 0, 10_000_000_000, h.currentPrice),
+            priceSource: h.currency === 'SAR' ? 'Kurs Manual' : 'Kurs Cair BSI (Manual)',
             priceUpdatedDate: today,
             updatedAt: serverTimestamp(),
           });
@@ -914,6 +1028,26 @@ export async function saveCloudTaxSettings(uid: string, taxSettings: TaxSettings
       doc(db, 'users', safeUid, 'config', 'main'),
       {
         taxSettings: sanitizeTaxSettings(taxSettings),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveCloudInvestmentPlan(
+  uid: string,
+  investmentPlan: InvestmentPlanConfig
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const path = `users/${safeUid}/config/main`;
+  try {
+    await setDoc(
+      doc(db, 'users', safeUid, 'config', 'main'),
+      {
+        investmentPlan: sanitizeInvestmentPlan(investmentPlan),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -1051,25 +1185,34 @@ export async function commitCloudTransaction(
       if (payload.holdingId) {
         const existingHolding = currentState.holdings.find((h) => h.id === payload.holdingId);
         if (existingHolding) {
-          const totalUnits = existingHolding.units + addUnits;
+          const isValas = existingHolding.assetClass === 'valas';
+          const prevBreakdown = getValasBalanceBreakdown(existingHolding);
+          const nextAvail = isValas ? prevBreakdown.availableUnits + addUnits : existingHolding.units + addUnits;
+          const totalUnits = isValas ? nextAvail + prevBreakdown.blockedUnits : existingHolding.units + addUnits;
+          const prevUnits = isValas ? prevBreakdown.totalUnits : existingHolding.units;
           const weightedAvg =
             totalUnits > 0
-              ? (existingHolding.units * existingHolding.avgBuyPrice + addUnits * buyPrice) /
-                totalUnits
+              ? (prevUnits * existingHolding.avgBuyPrice + addUnits * buyPrice) / totalUnits
               : buyPrice;
+          const updateData: Record<string, unknown> = {
+            units: totalUnits,
+            avgBuyPrice: weightedAvg,
+            currentPrice: payload.marketPrice ?? buyPrice,
+            priceUpdatedDate: payload.date,
+            updatedAt: serverTimestamp(),
+          };
+          if (isValas) {
+            updateData.availableUnits = nextAvail;
+            updateData.blockedUnits = prevBreakdown.blockedUnits;
+          }
           batch.update(
             doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')),
-            {
-              units: totalUnits,
-              avgBuyPrice: weightedAvg,
-              currentPrice: buyPrice,
-              priceUpdatedDate: payload.date,
-              updatedAt: serverTimestamp(),
-            }
+            updateData
           );
         }
       } else if (payload.newTicker && payload.assetClass) {
         const newHoldingId = `h-${Date.now()}`;
+        const resolvedCurrency = payload.holdingCurrency ?? payload.currency;
         batch.set(
           doc(db, 'users', safeUid, 'holdings', newHoldingId),
           buildHoldingWritePayload(
@@ -1078,18 +1221,24 @@ export async function commitCloudTransaction(
               ticker: payload.newTicker,
               name: payload.newName || payload.newTicker,
               assetClass: payload.assetClass,
-              currency: payload.currency,
+              currency: resolvedCurrency,
               units: addUnits,
+              availableUnits: payload.assetClass === 'valas' ? addUnits : undefined,
+              blockedUnits: payload.assetClass === 'valas' ? 0 : undefined,
               unitLabel: payload.unitLabel ?? 'unit',
               avgBuyPrice: buyPrice,
-              currentPrice: buyPrice,
+              currentPrice: payload.marketPrice ?? buyPrice,
               expectedCagr: payload.expectedCagr ?? 9.0,
               historicalCagr: payload.historicalCagr ?? payload.expectedCagr ?? 9.0,
               dividendYield: payload.dividendYield ?? 0,
               firstPurchasedAt: payload.date,
               updatedAt: payload.date,
               googleSymbol: payload.googleSymbol,
-              priceSource: payload.googleSymbol ? 'Google Finance' : 'Manual',
+              priceSource: payload.googleSymbol
+                ? 'Google Finance'
+                : payload.assetClass === 'valas' && (resolvedCurrency === 'USD' || resolvedCurrency === 'SGD')
+                  ? 'Kurs Cair BSI'
+                  : 'Manual',
               sourceUrl: payload.sourceUrl,
             },
             true
@@ -1107,17 +1256,29 @@ export async function commitCloudTransaction(
       if (existingHolding) {
         const sellUnits = payload.units ?? 0;
         const sellPrice = payload.unitPrice ?? 0;
-        const remaining = Math.max(0, existingHolding.units - sellUnits);
+        const isValas = existingHolding.assetClass === 'valas';
+        const breakdown = getValasBalanceBreakdown(existingHolding);
+        const nextAvail = isValas
+          ? Math.max(0, breakdown.availableUnits - sellUnits)
+          : Math.max(0, existingHolding.units - sellUnits);
+        const remaining = isValas
+          ? nextAvail + breakdown.blockedUnits
+          : Math.max(0, existingHolding.units - sellUnits);
         const holdingRef = doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h'));
         if (remaining <= 0.00001) {
           batch.delete(holdingRef);
         } else {
-          batch.update(holdingRef, {
+          const updateData: Record<string, unknown> = {
             units: remaining,
             currentPrice: sellPrice,
             priceUpdatedDate: payload.date,
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (isValas) {
+            updateData.availableUnits = nextAvail;
+            updateData.blockedUnits = breakdown.blockedUnits;
+          }
+          batch.update(holdingRef, updateData);
         }
       }
     }
@@ -1135,7 +1296,10 @@ export async function commitCloudTransaction(
     ) {
       const mult = linkedHolding.unitLabel === 'lot' ? 100 : 1;
       const gainNative = (payload.unitPrice - linkedHolding.avgBuyPrice) * payload.units * mult;
-      computedRealizedGainIdr = gainNative * rateForCurrency(payload.currency);
+      computedRealizedGainIdr =
+        linkedHolding.assetClass === 'valas'
+          ? gainNative
+          : gainNative * rateForCurrency(payload.currency);
     }
 
     const txRecord: Omit<TransactionRecord, 'id'> = {
@@ -1182,12 +1346,23 @@ export async function commitCloudAssetForm(
     );
 
     if (payload.actionType === 'edit_holding' && existingHolding) {
+      const isValas = payload.assetClass === 'valas';
+      const nextAvail = isValas
+        ? clampNum(payload.availableUnits ?? payload.units, 0, 100_000_000_000, 0)
+        : undefined;
+      const nextBlocked = isValas
+        ? clampNum(payload.blockedUnits ?? 0, 0, 100_000_000_000, 0)
+        : undefined;
+      const resolvedTotalUnits = isValas
+        ? (nextAvail ?? 0) + (nextBlocked ?? 0)
+        : clampNum(payload.units, 0, 100_000_000_000, existingHolding.units);
+
       const editUpdates: Record<string, unknown> = {
         ticker: clampStr(payload.ticker, 24, 'ASET').toUpperCase(),
         name: clampStr(payload.name, 120, payload.ticker),
         assetClass: ASSET_CLASSES.includes(payload.assetClass) ? payload.assetClass : existingHolding.assetClass,
         currency: sanitizeCurrency(payload.currency),
-        units: clampNum(payload.units, 0, 100_000_000_000, existingHolding.units),
+        units: resolvedTotalUnits,
         unitLabel: payload.unitLabel,
         avgBuyPrice: clampNum(payload.avgBuyPrice, 0, 10_000_000_000, existingHolding.avgBuyPrice),
         currentPrice: clampNum(payload.currentPrice, 0, 10_000_000_000, existingHolding.currentPrice),
@@ -1203,6 +1378,11 @@ export async function commitCloudAssetForm(
         priceUpdatedDate: today,
         updatedAt: serverTimestamp(),
       };
+      if (isValas) {
+        editUpdates.availableUnits = nextAvail;
+        editUpdates.blockedUnits = nextBlocked;
+        editUpdates.blockedNote = clampStr(payload.blockedNote, 200, '');
+      }
       if (payload.googleSymbol) {
         editUpdates.googleSymbol = clampStr(payload.googleSymbol, 40);
       }
@@ -1215,13 +1395,21 @@ export async function commitCloudAssetForm(
       );
     } else if (payload.mode === 'existing') {
       if (existingHolding) {
-        const totalUnits = existingHolding.units + payload.units;
+        const isValas = payload.assetClass === 'valas' || existingHolding.assetClass === 'valas';
+        const prevBreakdown = getValasBalanceBreakdown(existingHolding);
+        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+        const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
+        const nextAvail = prevBreakdown.availableUnits + addAvail;
+        const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
+        const addedTotal = isValas ? addAvail + addBlocked : payload.units;
+        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + payload.units;
+        const prevUnits = isValas ? prevBreakdown.totalUnits : existingHolding.units;
         const weightedAvg =
           totalUnits > 0
-            ? (existingHolding.units * existingHolding.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+            ? (prevUnits * existingHolding.avgBuyPrice + addedTotal * payload.avgBuyPrice) / totalUnits
             : payload.avgBuyPrice;
 
-        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), {
+        const updateData: Record<string, unknown> = {
           units: totalUnits,
           avgBuyPrice: weightedAvg,
           currentPrice: payload.currentPrice,
@@ -1239,8 +1427,20 @@ export async function commitCloudAssetForm(
           ),
           priceUpdatedDate: today,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (isValas) {
+          updateData.availableUnits = nextAvail;
+          updateData.blockedUnits = nextBlocked;
+          if (typeof payload.blockedNote === 'string' && payload.blockedNote.trim()) {
+            updateData.blockedNote = clampStr(payload.blockedNote, 200);
+          }
+        }
+        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), updateData);
       } else {
+        const isValas = payload.assetClass === 'valas';
+        const avail = isValas ? (payload.availableUnits ?? payload.units) : undefined;
+        const blocked = isValas ? (payload.blockedUnits ?? 0) : undefined;
+        const total = isValas ? (avail ?? 0) + (blocked ?? 0) : payload.units;
         const newHoldingId = sanitizeId(payload.holdingId || `h-${Date.now()}`, 'h');
         batch.set(
           doc(db, 'users', safeUid, 'holdings', newHoldingId),
@@ -1251,7 +1451,10 @@ export async function commitCloudAssetForm(
               name: payload.name || payload.ticker,
               assetClass: payload.assetClass,
               currency: payload.currency,
-              units: payload.units,
+              units: total,
+              availableUnits: avail,
+              blockedUnits: blocked,
+              blockedNote: isValas ? payload.blockedNote : undefined,
               unitLabel: payload.unitLabel,
               avgBuyPrice: payload.avgBuyPrice,
               currentPrice: payload.currentPrice,
@@ -1271,15 +1474,22 @@ export async function commitCloudAssetForm(
     } else {
       // mode === 'new_purchase'
       const multiplier = payload.unitLabel === 'lot' ? 100 : 1;
-      const totalCostNative = payload.units * multiplier * payload.avgBuyPrice;
+      const isValasPurchase = payload.assetClass === 'valas';
+      const purchaseTotalUnits = isValasPurchase
+        ? (payload.availableUnits ?? payload.units) + (payload.blockedUnits ?? 0)
+        : payload.units;
+      const totalCostNative = purchaseTotalUnits * multiplier * payload.avgBuyPrice;
+      const txCurrency: CurrencyCode = isValasPurchase ? 'IDR' : payload.currency;
 
       if (payload.walletId) {
         const primaryWallet = currentState.wallets.find((w) => w.id === payload.walletId);
         if (primaryWallet) {
           let costIdr = totalCostNative;
-          if (payload.currency === 'USD') costIdr *= usdRate;
-          else if (payload.currency === 'SGD') costIdr *= sgdRate;
-          else if (payload.currency === 'SAR') costIdr *= sarRate;
+          if (!isValasPurchase) {
+            if (payload.currency === 'USD') costIdr *= usdRate;
+            else if (payload.currency === 'SGD') costIdr *= sgdRate;
+            else if (payload.currency === 'SAR') costIdr *= sarRate;
+          }
 
           const walletRate =
             primaryWallet.currency === 'USD'
@@ -1306,27 +1516,34 @@ export async function commitCloudAssetForm(
         date: today,
         type: 'buy_investment',
         amount: totalCostNative,
-        currency: payload.currency,
+        currency: txCurrency,
         walletId: payload.walletId ?? currentState.wallets[0]?.id ?? 'w-main',
         category: `Beli ${payload.assetClass}`,
         holdingId: existingHolding?.id,
         ticker: payload.ticker,
         assetClass: payload.assetClass,
-        units: payload.units,
+        units: purchaseTotalUnits,
         unitPrice: payload.avgBuyPrice,
-        note: payload.note || `Beli ${payload.units} ${payload.unitLabel} ${payload.ticker}`,
+        note: payload.note || `Beli ${purchaseTotalUnits} ${payload.unitLabel} ${payload.ticker}`,
       };
       batch.set(doc(db, 'users', safeUid, 'transactions', txId), buildTransactionWritePayload(safeUid, txRecord));
 
       // Update or create holding
       if (existingHolding) {
-        const totalUnits = existingHolding.units + payload.units;
+        const isValas = payload.assetClass === 'valas' || existingHolding.assetClass === 'valas';
+        const prevBreakdown = getValasBalanceBreakdown(existingHolding);
+        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+        const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
+        const nextAvail = prevBreakdown.availableUnits + addAvail;
+        const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
+        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + payload.units;
+        const prevUnits = isValas ? prevBreakdown.totalUnits : existingHolding.units;
         const weightedAvg =
           totalUnits > 0
-            ? (existingHolding.units * existingHolding.avgBuyPrice + payload.units * payload.avgBuyPrice) / totalUnits
+            ? (prevUnits * existingHolding.avgBuyPrice + purchaseTotalUnits * payload.avgBuyPrice) / totalUnits
             : payload.avgBuyPrice;
 
-        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), {
+        const updateData: Record<string, unknown> = {
           units: totalUnits,
           avgBuyPrice: weightedAvg,
           currentPrice: payload.currentPrice,
@@ -1344,8 +1561,18 @@ export async function commitCloudAssetForm(
           ),
           priceUpdatedDate: today,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (isValas) {
+          updateData.availableUnits = nextAvail;
+          updateData.blockedUnits = nextBlocked;
+          if (typeof payload.blockedNote === 'string' && payload.blockedNote.trim()) {
+            updateData.blockedNote = clampStr(payload.blockedNote, 200);
+          }
+        }
+        batch.update(doc(db, 'users', safeUid, 'holdings', sanitizeId(existingHolding.id, 'h')), updateData);
       } else {
+        const avail = isValasPurchase ? (payload.availableUnits ?? payload.units) : undefined;
+        const blocked = isValasPurchase ? (payload.blockedUnits ?? 0) : undefined;
         const newHoldingId = sanitizeId(payload.holdingId || `h-${Date.now()}`, 'h');
         batch.set(
           doc(db, 'users', safeUid, 'holdings', newHoldingId),
@@ -1356,7 +1583,10 @@ export async function commitCloudAssetForm(
               name: payload.name || payload.ticker,
               assetClass: payload.assetClass,
               currency: payload.currency,
-              units: payload.units,
+              units: purchaseTotalUnits,
+              availableUnits: avail,
+              blockedUnits: blocked,
+              blockedNote: isValasPurchase ? payload.blockedNote : undefined,
               unitLabel: payload.unitLabel,
               avgBuyPrice: payload.avgBuyPrice,
               currentPrice: payload.currentPrice,
@@ -1380,4 +1610,46 @@ export async function commitCloudAssetForm(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function syncCloudMutualFundDefaults(
+  uid: string,
+  holdings: InvestmentHolding[]
+): Promise<number> {
+  const safeUid = sanitizeId(uid, 'user');
+  const today = new Date().toISOString().slice(0, 10);
+  const patches: Array<{ id: string; updates: Record<string, unknown> }> = [];
+
+  for (const h of holdings) {
+    const patch = resolveMutualFundUpdate(h);
+    if (!patch) continue;
+    patches.push({
+      id: sanitizeId(h.id, 'h'),
+      updates: {
+        name: clampStr(patch.name, 120, h.name),
+        currentPrice: clampNum(patch.currentPrice, 0, 10_000_000_000, h.currentPrice),
+        expectedCagr: clampNum(patch.expectedCagr, -100, 200, h.expectedCagr),
+        historicalCagr: clampNum(patch.historicalCagr ?? patch.expectedCagr, -100, 200, h.expectedCagr),
+        dividendYield: clampNum(patch.dividendYield ?? 0, 0, 100, 0),
+        priceUpdatedDate: today,
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  if (patches.length === 0) return 0;
+
+  const path = `users/${safeUid}/holdings`;
+  try {
+    const batch = writeBatch(db);
+    for (const item of patches) {
+      batch.update(doc(db, 'users', safeUid, 'holdings', item.id), item.updates);
+    }
+    await batch.commit();
+    return patches.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return 0;
+  }
+}
+
 
