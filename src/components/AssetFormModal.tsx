@@ -301,20 +301,25 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const costBasisNative = effectiveUnits * numAvgBuy;
   const marketValueNative = effectiveUnits * numCurrent;
 
-  const costBasisIdr = toIDR(
-    costBasisNative,
-    currency,
-    state.market.usdIdrRate,
-    state.market.sgdIdrRate ?? 11900,
-    state.market.sarIdrRate ?? 4250
-  );
-  const marketValueIdr = toIDR(
-    marketValueNative,
-    currency,
-    state.market.usdIdrRate,
-    state.market.sgdIdrRate ?? 11900,
-    state.market.sarIdrRate ?? 4250
-  );
+  const isValas = categoryType === 'valas';
+  const costBasisIdr = isValas
+    ? effectiveUnits * (numAvgBuy > 100 ? numAvgBuy : toIDR(numAvgBuy, currency, state.market.usdIdrRate, state.market.sgdIdrRate ?? 11900, state.market.sarIdrRate ?? 4250))
+    : toIDR(
+        costBasisNative,
+        currency,
+        state.market.usdIdrRate,
+        state.market.sgdIdrRate ?? 11900,
+        state.market.sarIdrRate ?? 4250
+      );
+  const marketValueIdr = isValas
+    ? effectiveUnits * (numCurrent > 100 ? numCurrent : toIDR(numCurrent, currency, state.market.usdIdrRate, state.market.sgdIdrRate ?? 11900, state.market.sarIdrRate ?? 4250))
+    : toIDR(
+        marketValueNative,
+        currency,
+        state.market.usdIdrRate,
+        state.market.sgdIdrRate ?? 11900,
+        state.market.sarIdrRate ?? 4250
+      );
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
 

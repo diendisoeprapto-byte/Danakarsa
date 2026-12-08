@@ -18,6 +18,8 @@ import {
 } from '../utils/financeMath';
 import { ActiveTab } from './HeaderBar';
 
+import { DonutChart3D } from './DonutChart3D';
+
 interface OverviewViewProps {
   state: FinanceAppState;
   onNavigate: (tab: ActiveTab) => void;
@@ -282,6 +284,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
       </section>
+
+      {/* 3D Glassmorphism Donut Chart Widget */}
+      <DonutChart3D state={state} />
 
       {/* Asset Allocation & Recent Activity */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">

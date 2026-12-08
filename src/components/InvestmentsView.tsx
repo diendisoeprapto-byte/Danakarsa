@@ -11,6 +11,7 @@ import {
   formatPct,
   getHoldingMetrics,
 } from '../utils/financeMath';
+import { DonutChart3D } from './DonutChart3D';
 
 interface InvestmentsViewProps {
   state: FinanceAppState;
@@ -480,6 +481,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* 3D Isometric Glass Allocation Donut Chart */}
+      <DonutChart3D state={state} />
 
       {/* Filter Bar & Holdings Table */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">

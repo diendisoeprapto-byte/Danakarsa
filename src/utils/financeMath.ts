@@ -284,27 +284,59 @@ export function getHoldingMetrics(
 ) {
   const multiplier = holding.unitLabel === 'lot' ? 100 : 1;
   const effectiveUnits = holding.units * multiplier;
-  const costBasisNative = effectiveUnits * holding.avgBuyPrice;
+  const isValas = holding.assetClass === 'valas';
   const activeCurrentPrice = holding.currentPrice > 0 ? holding.currentPrice : holding.avgBuyPrice;
+
+  const costBasisNative = effectiveUnits * holding.avgBuyPrice;
   const marketValueNative = effectiveUnits * activeCurrentPrice;
-  const costBasisIdr = toIDR(
-    costBasisNative,
-    holding.currency,
-    market.usdIdrRate,
-    market.sgdIdrRate ?? 11900,
-    market.sarIdrRate ?? 4250
-  );
-  const marketValueIdr = toIDR(
-    marketValueNative,
-    holding.currency,
-    market.usdIdrRate,
-    market.sgdIdrRate ?? 11900,
-    market.sarIdrRate ?? 4250
-  );
+
+  let costBasisIdr = 0;
+  let marketValueIdr = 0;
+
+  if (isValas) {
+    const buyRate =
+      holding.avgBuyPrice > 100
+        ? holding.avgBuyPrice
+        : toIDR(
+            holding.avgBuyPrice,
+            holding.currency,
+            market.usdIdrRate,
+            market.sgdIdrRate ?? 11900,
+            market.sarIdrRate ?? 4250
+          );
+    const currentRate =
+      activeCurrentPrice > 100
+        ? activeCurrentPrice
+        : toIDR(
+            activeCurrentPrice,
+            holding.currency,
+            market.usdIdrRate,
+            market.sgdIdrRate ?? 11900,
+            market.sarIdrRate ?? 4250
+          );
+    costBasisIdr = effectiveUnits * buyRate;
+    marketValueIdr = effectiveUnits * currentRate;
+  } else {
+    const costBasisNative = effectiveUnits * holding.avgBuyPrice;
+    const marketValueNative = effectiveUnits * activeCurrentPrice;
+    costBasisIdr = toIDR(
+      costBasisNative,
+      holding.currency,
+      market.usdIdrRate,
+      market.sgdIdrRate ?? 11900,
+      market.sarIdrRate ?? 4250
+    );
+    marketValueIdr = toIDR(
+      marketValueNative,
+      holding.currency,
+      market.usdIdrRate,
+      market.sgdIdrRate ?? 11900,
+      market.sarIdrRate ?? 4250
+    );
+  }
+
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
-
-  const isValas = holding.assetClass === 'valas';
   const estimatedAnnualIncomeIdr = isValas ? 0 : marketValueIdr * (holding.dividendYield / 100);
   const realizedDividendsIdr = isValas ? 0 : getHoldingRealizedDividendsIdr(holding, transactions, market);
 
