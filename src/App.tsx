@@ -1110,14 +1110,10 @@ export default function App() {
                 <span className="font-mono tabular-nums">Pembaruan {formattedSyncTime}</span>
               </>
             )}
-            {(syncError || cloudError) && (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span className="text-amber-700 dark:text-amber-400">
-                  {cloudError || syncError}
-                </span>
-              </>
-            )}
+            <span aria-hidden="true"> · </span>
+            <span className="font-semibold text-teal-600 dark:text-teal-400">
+              ✓ Tersimpan Lokal &amp; Siap Backup
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

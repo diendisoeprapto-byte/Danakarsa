@@ -687,7 +687,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                         </p>
                       </td>
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                        {m.isUnderOneYear || m.actualCagrPct === null ? (
+                        {h.assetClass === 'valas' ? (
+                          <span className="text-slate-400 font-mono">-</span>
+                        ) : m.isUnderOneYear || m.actualCagrPct === null ? (
                           <p
                             className={`text-xs font-mono tabular-nums font-semibold ${
                               m.simpleTotalReturnPct >= 0
@@ -708,21 +710,29 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
                             {formatPct(m.actualCagrPct, true)}/thn
                           </p>
                         )}
-                        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          Hist {m.historicalCagrPct.toFixed(1)}% · Tgt {h.expectedCagr.toFixed(1)}%
-                        </p>
+                        {h.assetClass !== 'valas' && (
+                          <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            Hist {m.historicalCagrPct.toFixed(1)}% · Tgt {h.expectedCagr.toFixed(1)}%
+                          </p>
+                        )}
                       </td>
                       <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                        <p className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                          {h.dividendYield.toFixed(2)}%
-                        </p>
-                        <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          Est {formatIDR(m.estimatedAnnualIncomeIdr)}/thn
-                        </p>
-                        {m.realizedDividendsIdr > 0 && (
-                          <p className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                            Masuk {formatIDR(m.realizedDividendsIdr)}
-                          </p>
+                        {h.assetClass === 'valas' ? (
+                          <span className="text-slate-400 font-mono">-</span>
+                        ) : (
+                          <>
+                            <p className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                              {h.dividendYield.toFixed(2)}%
+                            </p>
+                            <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                              Est {formatIDR(m.estimatedAnnualIncomeIdr)}/thn
+                            </p>
+                            {m.realizedDividendsIdr > 0 && (
+                              <p className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                                Masuk {formatIDR(m.realizedDividendsIdr)}
+                              </p>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="py-3.5 pl-3 text-right whitespace-nowrap">

@@ -285,12 +285,7 @@ export function getHoldingMetrics(
   const multiplier = holding.unitLabel === 'lot' ? 100 : 1;
   const effectiveUnits = holding.units * multiplier;
   const costBasisNative = effectiveUnits * holding.avgBuyPrice;
-  const activeCurrentPrice =
-    holding.assetClass === 'emas'
-      ? (market.goldAntamBuybackPriceIdr ?? holding.currentPrice)
-      : holding.assetClass === 'e_emas'
-        ? (market.eGoldBsiBuybackPriceIdr ?? holding.currentPrice)
-        : holding.currentPrice;
+  const activeCurrentPrice = holding.currentPrice > 0 ? holding.currentPrice : holding.avgBuyPrice;
   const marketValueNative = effectiveUnits * activeCurrentPrice;
   const costBasisIdr = toIDR(
     costBasisNative,
@@ -308,25 +303,28 @@ export function getHoldingMetrics(
   );
   const gainIdr = marketValueIdr - costBasisIdr;
   const gainPct = costBasisIdr > 0 ? (gainIdr / costBasisIdr) * 100 : 0;
-  const estimatedAnnualIncomeIdr = marketValueIdr * (holding.dividendYield / 100);
-  const realizedDividendsIdr = getHoldingRealizedDividendsIdr(holding, transactions, market);
+
+  const isValas = holding.assetClass === 'valas';
+  const estimatedAnnualIncomeIdr = isValas ? 0 : marketValueIdr * (holding.dividendYield / 100);
+  const realizedDividendsIdr = isValas ? 0 : getHoldingRealizedDividendsIdr(holding, transactions, market);
 
   const holdingYears = computeHoldingYears(holding);
   const isUnderOneYear = holdingYears < 1;
-  const historicalCagrPct =
-    holding.historicalCagr ??
-    holding.expectedCagr ??
-    ASSET_CLASS_MAP[holding.assetClass]?.defaultCagr ??
-    8.5;
+  const historicalCagrPct = isValas
+    ? 0
+    : holding.historicalCagr ??
+      holding.expectedCagr ??
+      ASSET_CLASS_MAP[holding.assetClass]?.defaultCagr ??
+      8.5;
 
   const totalReturnWithDivRatio =
     costBasisIdr > 0 ? (marketValueIdr + realizedDividendsIdr) / costBasisIdr : 1;
 
   // Actual CAGR formula: ((MV + RealizedDiv) / CostBasis)^(1/n) - 1
   const actualCagrPct =
-    !isUnderOneYear && costBasisIdr > 0 && totalReturnWithDivRatio > 0
-      ? (Math.pow(totalReturnWithDivRatio, 1 / holdingYears) - 1) * 100
-      : null;
+    isValas || isUnderOneYear || costBasisIdr <= 0 || totalReturnWithDivRatio <= 0
+      ? null
+      : (Math.pow(totalReturnWithDivRatio, 1 / holdingYears) - 1) * 100;
 
   // For < 1 year positions, compute simple total return % (with realized dividends)
   const simpleTotalReturnPct =
@@ -459,6 +457,7 @@ export function calculatePortfolioTotals(state: FinanceAppState) {
 }
 
 export const EXPENSE_CATEGORY_PRESETS: string[] = [
+  'Pembelian Investasi',
   'Kebutuhan Rumah Tangga',
   'Pendidikan Anak',
   'Zakat, Infak & Sedekah',
