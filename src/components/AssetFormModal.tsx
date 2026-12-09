@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calculator, Check, ExternalLink, RefreshCw, Search, X } from 'lucide-react';
+import { DEFAULT_STANDARD_WALLETS } from '../data/defaultState';
 import { fetchLiveForexRates } from '../services/forexClient';
 import { fetchSingleGoogleQuote } from '../services/googleFinanceClient';
 import {
@@ -8,6 +9,7 @@ import {
   CurrencyCode,
   FinanceAppState,
   InvestmentHolding,
+  WalletAccount,
 } from '../types/finance';
 
 export type { AssetFormSubmitPayload };
@@ -23,6 +25,23 @@ import {
   MUTUAL_FUND_PRESETS,
   toIDR,
 } from '../utils/financeMath';
+
+const SELECT_BASE_CLASSES =
+  'w-full min-h-[44px] rounded-lg border border-slate-700 bg-[#0F172A] text-[#F8FAFC] px-3 py-2.5 text-sm font-medium focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-colors shadow-sm cursor-pointer';
+
+const OPTION_STYLE: React.CSSProperties = {
+  backgroundColor: '#0F172A',
+  color: '#F8FAFC',
+};
+
+const getDefaultAssetWalletId = (walletsList: WalletAccount[]): string => {
+  const rdn = walletsList.find(
+    (w) => w.type === 'rdn' || w.id === 'w-rdn' || w.name.toLowerCase().includes('rdn')
+  );
+  if (rdn) return rdn.id;
+  const mainW = walletsList.find((w) => w.id === 'w-main');
+  return mainW?.id ?? walletsList[0]?.id ?? 'w-main';
+};
 
 interface AssetFormModalProps {
   isOpen: boolean;
@@ -50,6 +69,14 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   onSubmit,
 }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
+
+  const availableWallets: WalletAccount[] = useMemo(() => {
+    if (Array.isArray(state.wallets) && state.wallets.length > 0) {
+      return state.wallets;
+    }
+    return DEFAULT_STANDARD_WALLETS;
+  }, [state.wallets]);
+
   const [mode, setMode] = useState<'existing' | 'new_purchase'>('existing');
   const [holdingActionMode, setHoldingActionMode] = useState<'add_position' | 'edit'>('add_position');
 
@@ -61,7 +88,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [ticker, setTicker] = useState('');
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('IDR');
-  const [units, setUnits] = useState('');
+  const [capitalDeposited, setCapitalDeposited] = useState('');
+  const [depositCurrency, setDepositCurrency] = useState<'IDR' | 'NATIVE'>('IDR');
   const [valasAvailableUnits, setValasAvailableUnits] = useState('');
   const [valasBlockedUnits, setValasBlockedUnits] = useState('0');
   const [valasBlockedNote, setValasBlockedNote] = useState('');
@@ -72,7 +100,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
   const [historicalCagr, setHistoricalCagr] = useState('11.5');
   const [dividendYield, setDividendYield] = useState('2.8');
   const [firstPurchasedAt, setFirstPurchasedAt] = useState(todayStr);
-  const [walletId, setWalletId] = useState(state.wallets[0]?.id ?? '');
+  const [walletId, setWalletId] = useState(() => getDefaultAssetWalletId(availableWallets));
+  const [recordAsExpense, setRecordAsExpense] = useState(true);
   const [note, setNote] = useState('');
 
   // Emas specific
@@ -171,10 +200,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     setLookupInfo('');
     setGoogleSymbol(undefined);
     setSourceUrl(undefined);
-
-    if (state.wallets.length > 0) {
-      setWalletId(state.wallets[0].id);
-    }
+    setRecordAsExpense(true);
+    setWalletId(getDefaultAssetWalletId(availableWallets));
 
     if (presetHolding) {
       setMode('existing');
@@ -189,7 +216,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setHistoricalCagr(String(presetHolding.historicalCagr ?? presetHolding.expectedCagr));
       setDividendYield(String(presetHolding.dividendYield));
       setFirstPurchasedAt(presetHolding.firstPurchasedAt || presetHolding.updatedAt || todayStr);
-      setUnits('');
+      setCapitalDeposited('');
+      setDepositCurrency('IDR');
       setValasAvailableUnits('');
       setValasBlockedUnits('0');
       setValasBlockedNote(presetHolding.blockedNote ?? '');
@@ -218,6 +246,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
     setHoldingActionMode('add_position');
     setMode('existing');
+    setCapitalDeposited('');
+    setDepositCurrency('IDR');
     setFirstPurchasedAt(todayStr);
 
     if (presetAssetClass) {
@@ -437,47 +467,122 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
 
   if (!isOpen) return null;
 
+  const resolveTargetAssetClass = (): AssetClass => {
+    if (categoryType === 'saham_idx') return 'saham_idx';
+    if (categoryType === 'saham_us') {
+      const upper = ticker.toUpperCase();
+      return upper.includes('ETF') || upper === 'VOO' || upper === 'SPUS' || upper === 'HLAL' || upper === 'QQQ'
+        ? 'etf'
+        : 'saham_us';
+    }
+    if (categoryType === 'emas') return goldType;
+    if (categoryType === 'valas') return 'valas';
+    return fundSubClass;
+  };
+
+  const targetAssetClass = resolveTargetAssetClass();
   const isValas = categoryType === 'valas';
-  const isLot = unitLabel === 'lot';
+  const cleanUpperTicker = ticker.trim().toUpperCase();
+  const autoMatchedHolding =
+    !presetHolding && cleanUpperTicker
+      ? state.holdings.find(
+          (h) =>
+            h.ticker.trim().toUpperCase() === cleanUpperTicker &&
+            h.assetClass === targetAssetClass
+        )
+      : undefined;
+  const effectiveExistingHolding =
+    presetHolding && holdingActionMode === 'edit'
+      ? undefined
+      : presetHolding ?? autoMatchedHolding;
+
+  const activeUnitLabel = effectiveExistingHolding ? effectiveExistingHolding.unitLabel : unitLabel;
+  const isLot = activeUnitLabel === 'lot';
   const multiplier = isLot ? 100 : 1;
-  const numValasAvailable = Math.max(0, Number(valasAvailableUnits) || 0);
-  const numValasBlocked = Math.max(0, Number(valasBlockedUnits) || 0);
-  const numUnits = isValas ? numValasAvailable + numValasBlocked : Number(units) || 0;
+
+  const fxRateForAsset =
+    currency === 'USD'
+      ? state.market.usdIdrRate || 16000
+      : currency === 'SGD'
+        ? state.market.sgdIdrRate || 11900
+        : currency === 'SAR'
+          ? state.market.sarIdrRate || 4250
+          : 1;
+
   const numAvgBuy = Number(avgBuyPrice) || 0;
   const numCurrent = Number(currentPrice) || 0;
+  const numCapitalInput = Math.max(0, Number(capitalDeposited) || 0);
+  const capitalNative =
+    currency === 'IDR' || depositCurrency === 'NATIVE'
+      ? numCapitalInput
+      : fxRateForAsset > 0
+        ? numCapitalInput / fxRateForAsset
+        : 0;
 
-  const isAddingToHolding = Boolean(presetHolding) && holdingActionMode === 'add_position';
-  const prevTotalUnits = presetHolding
-    ? presetHolding.assetClass === 'valas'
-      ? getValasBalanceBreakdown(presetHolding).totalUnits
-      : presetHolding.units
+  const numValasAvailable = Math.max(0, Number(valasAvailableUnits) || 0);
+  const numValasBlocked = Math.max(0, Number(valasBlockedUnits) || 0);
+  const numUnits = isValas
+    ? numValasAvailable + numValasBlocked
+    : numAvgBuy > 0 && capitalNative > 0
+      ? Number((capitalNative / (numAvgBuy * multiplier)).toFixed(6))
+      : 0;
+
+  const addedSharesCount = activeUnitLabel === 'lot' ? numUnits * 100 : numUnits;
+
+  const isAddingToHolding = Boolean(effectiveExistingHolding);
+  const prevTotalUnits = effectiveExistingHolding
+    ? effectiveExistingHolding.assetClass === 'valas'
+      ? getValasBalanceBreakdown(effectiveExistingHolding).totalUnits
+      : effectiveExistingHolding.units
     : 0;
   const effectiveTotalUnits = isAddingToHolding
     ? prevTotalUnits + numUnits
     : numUnits;
+  const totalSharesAfterAdd =
+    activeUnitLabel === 'lot' ? effectiveTotalUnits * 100 : effectiveTotalUnits;
 
   const effectiveWeightedAvg = (() => {
-    if (!isAddingToHolding || !presetHolding) return numAvgBuy;
+    if (!isAddingToHolding || !effectiveExistingHolding) return numAvgBuy;
     const totalU = prevTotalUnits + numUnits;
     if (totalU <= 0) return numAvgBuy;
-    return (prevTotalUnits * presetHolding.avgBuyPrice + numUnits * numAvgBuy) / totalU;
+    return (prevTotalUnits * effectiveExistingHolding.avgBuyPrice + numUnits * numAvgBuy) / totalU;
   })();
 
   const effectiveUnits = numUnits * multiplier;
-  const costBasisNative = effectiveUnits * numAvgBuy;
+  const costBasisNative = isValas ? effectiveUnits * numAvgBuy : capitalNative;
   const marketValueNative = effectiveUnits * numCurrent;
 
   const costBasisIdr = isValas
-    ? effectiveUnits * (numAvgBuy > 100 ? numAvgBuy : toIDR(numAvgBuy, currency, state.market.usdIdrRate, state.market.sgdIdrRate ?? 11900, state.market.sarIdrRate ?? 4250))
-    : toIDR(
-        costBasisNative,
-        currency,
-        state.market.usdIdrRate,
-        state.market.sgdIdrRate ?? 11900,
-        state.market.sarIdrRate ?? 4250
-      );
+    ? effectiveUnits *
+      (numAvgBuy > 100
+        ? numAvgBuy
+        : toIDR(
+            numAvgBuy,
+            currency,
+            state.market.usdIdrRate,
+            state.market.sgdIdrRate ?? 11900,
+            state.market.sarIdrRate ?? 4250
+          ))
+    : currency !== 'IDR' && depositCurrency === 'IDR'
+      ? numCapitalInput
+      : toIDR(
+          costBasisNative,
+          currency,
+          state.market.usdIdrRate,
+          state.market.sgdIdrRate ?? 11900,
+          state.market.sarIdrRate ?? 4250
+        );
   const marketValueIdr = isValas
-    ? effectiveUnits * (numCurrent > 100 ? numCurrent : toIDR(numCurrent, currency, state.market.usdIdrRate, state.market.sgdIdrRate ?? 11900, state.market.sarIdrRate ?? 4250))
+    ? effectiveUnits *
+      (numCurrent > 100
+        ? numCurrent
+        : toIDR(
+            numCurrent,
+            currency,
+            state.market.usdIdrRate,
+            state.market.sgdIdrRate ?? 11900,
+            state.market.sarIdrRate ?? 4250
+          ))
     : toIDR(
         marketValueNative,
         currency,
@@ -496,29 +601,17 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       setError('Kode ticker / nama instrumen wajib diisi.');
       return;
     }
+    if (!isValas && numAvgBuy <= 0) {
+      setError('Masukkan Harga Beli / NAB yang valid (harus lebih dari 0).');
+      return;
+    }
     if (numUnits <= 0 && (!presetHolding || holdingActionMode === 'add_position')) {
       setError(
         isValas
           ? 'Masukkan nominal Saldo Tersedia atau Saldo Blokir yang valid (total saldo harus > 0).'
-          : 'Masukkan jumlah unit / lot yang valid (harus lebih dari 0).'
+          : 'Masukkan Modal yang Disetor yang valid (harus lebih dari 0).'
       );
       return;
-    }
-
-    let targetAssetClass: AssetClass = 'saham_idx';
-    if (categoryType === 'saham_idx') targetAssetClass = 'saham_idx';
-    else if (categoryType === 'saham_us') {
-      const upper = ticker.toUpperCase();
-      targetAssetClass =
-        upper.includes('ETF') || upper === 'VOO' || upper === 'SPUS' || upper === 'HLAL' || upper === 'QQQ'
-          ? 'etf'
-          : 'saham_us';
-    } else if (categoryType === 'emas') {
-      targetAssetClass = goldType;
-    } else if (categoryType === 'valas') {
-      targetAssetClass = 'valas';
-    } else {
-      targetAssetClass = fundSubClass;
     }
 
     const parsedExpCagr =
@@ -561,7 +654,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
         availableUnits: editValasAvail,
         blockedUnits: editValasBlocked,
         blockedNote: isValas ? valasBlockedNote.trim() : undefined,
-        unitLabel,
+        unitLabel: presetHolding.unitLabel,
         avgBuyPrice: numAvgBuy > 0 ? numAvgBuy : presetHolding.avgBuyPrice,
         currentPrice: numCurrent > 0 ? numCurrent : presetHolding.currentPrice,
         expectedCagr: parsedExpCagr,
@@ -578,7 +671,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
     onSubmit({
       mode,
       actionType: 'add_position',
-      holdingId: presetHolding?.id,
+      holdingId: effectiveExistingHolding?.id,
       assetClass: targetAssetClass,
       ticker: ticker.trim().toUpperCase(),
       name: name.trim() || ticker.trim().toUpperCase(),
@@ -587,7 +680,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       availableUnits: targetAssetClass === 'valas' ? numValasAvailable : undefined,
       blockedUnits: targetAssetClass === 'valas' ? numValasBlocked : undefined,
       blockedNote: targetAssetClass === 'valas' ? valasBlockedNote.trim() : undefined,
-      unitLabel,
+      unitLabel: activeUnitLabel,
       avgBuyPrice: numAvgBuy,
       currentPrice: numCurrent,
       expectedCagr: parsedExpCagr,
@@ -595,6 +688,7 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
       dividendYield: parsedDivYield,
       firstPurchasedAt: firstPurchasedAt || todayStr,
       walletId: mode === 'new_purchase' ? walletId : undefined,
+      recordAsExpense: mode === 'new_purchase' ? recordAsExpense : undefined,
       note: note.trim(),
       googleSymbol,
       sourceUrl,
@@ -655,7 +749,8 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
               type="button"
               onClick={() => {
                 setHoldingActionMode('add_position');
-                setUnits('');
+                setCapitalDeposited('');
+                setDepositCurrency('IDR');
                 setValasAvailableUnits('');
                 setValasBlockedUnits('0');
               }}
@@ -665,13 +760,20 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
               }`}
             >
-              + Tambah Unit / Lot (Average Up/Down)
+              + Tambah Modal / Beli Lagi (Average Up/Down)
             </button>
             <button
               type="button"
               onClick={() => {
                 setHoldingActionMode('edit');
-                setUnits(String(presetHolding.units));
+                const mult = presetHolding.unitLabel === 'lot' ? 100 : 1;
+                const totalCapitalNative = presetHolding.units * mult * presetHolding.avgBuyPrice;
+                setDepositCurrency('NATIVE');
+                setCapitalDeposited(
+                  presetHolding.currency === 'IDR'
+                    ? String(Math.round(totalCapitalNative))
+                    : String(Number(totalCapitalNative.toFixed(4)))
+                );
                 if (presetHolding.assetClass === 'valas') {
                   const b = getValasBalanceBreakdown(presetHolding);
                   setValasAvailableUnits(String(b.availableUnits));
@@ -1174,83 +1276,144 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {isAddingToHolding
-                    ? '+ Tambahan Unit / Lot'
-                    : categoryType === 'saham_idx'
-                      ? 'Jumlah Lot (1 lot = 100 lbr)'
-                      : categoryType === 'emas'
-                        ? 'Berat Emas (Gram)'
-                        : 'Jumlah Lembar / Unit'}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  required={!presetHolding || holdingActionMode === 'add_position'}
-                  value={units}
-                  onChange={(e) => setUnits(e.target.value)}
-                  placeholder={isAddingToHolding ? 'Misal: 5' : '0'}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
-                {categoryType === 'saham_idx' && numUnits > 0 && (
-                  <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                    = {(numUnits * 100).toLocaleString('id-ID')} lembar
-                  </p>
-                )}
-              </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      {isAddingToHolding
+                        ? `+ Modal yang Disetor (${currency !== 'IDR' && depositCurrency === 'IDR' ? 'IDR' : currency})`
+                        : `Modal yang Disetor (${currency !== 'IDR' && depositCurrency === 'IDR' ? 'IDR' : currency})`}
+                    </label>
+                    {currency !== 'IDR' && (
+                      <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 overflow-hidden text-[10px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => setDepositCurrency('IDR')}
+                          className={`px-1.5 py-0.5 transition-colors ${
+                            depositCurrency === 'IDR'
+                              ? 'bg-emerald-600 text-white font-semibold'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          IDR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDepositCurrency('NATIVE')}
+                          className={`px-1.5 py-0.5 transition-colors ${
+                            depositCurrency === 'NATIVE'
+                              ? 'bg-emerald-600 text-white font-semibold'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {currency}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required={!presetHolding || holdingActionMode === 'add_position'}
+                    value={capitalDeposited}
+                    onChange={(e) => setCapitalDeposited(e.target.value)}
+                    placeholder="Mis. 1000000"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  {numUnits > 0 && (
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono mt-0.5">
+                      {categoryType === 'saham_idx'
+                        ? `≈ ${addedSharesCount.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar (${numUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel})`
+                        : `≈ ${numUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel}`}
+                    </p>
+                  )}
+                </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {isNavAsset
-                    ? 'NAB Beli Rata-Rata (IDR)'
-                    : `Harga Beli / Satuan (${currency})`}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step={isNavAsset ? '0.0001' : 'any'}
-                  required
-                  value={avgBuyPrice}
-                  onChange={(e) => setAvgBuyPrice(e.target.value)}
-                  placeholder={isNavAsset ? '1511.4829' : '0'}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {isNavAsset
+                      ? isAddingToHolding
+                        ? `NAB Beli Transaksi Ini (IDR)`
+                        : 'NAB Beli Rata-Rata (IDR)'
+                      : isAddingToHolding
+                        ? `Harga Beli Transaksi Ini (${currency})`
+                        : `Harga Beli / Satuan (${currency})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step={isNavAsset ? '0.0001' : 'any'}
+                    required
+                    value={avgBuyPrice}
+                    onChange={(e) => setAvgBuyPrice(e.target.value)}
+                    placeholder={isNavAsset ? '1511.4829' : '0'}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {isNavAsset
-                    ? 'NAB Pasar Saat Ini (IDR)'
-                    : `Harga Pasar Saat Ini (${currency})`}
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step={isNavAsset ? '0.0001' : 'any'}
-                  required
-                  value={currentPrice}
-                  onChange={(e) => setCurrentPrice(e.target.value)}
-                  placeholder={isNavAsset ? '1511.4829' : '0'}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-                />
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {isNavAsset
+                      ? 'NAB Pasar Saat Ini (IDR)'
+                      : `Harga Pasar Saat Ini (${currency})`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step={isNavAsset ? '0.0001' : 'any'}
+                    required
+                    value={currentPrice}
+                    onChange={(e) => setCurrentPrice(e.target.value)}
+                    placeholder={isNavAsset ? '1511.4829' : '0'}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
               </div>
             </div>
           )}
 
-          {isAddingToHolding && presetHolding && numUnits > 0 && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-1.5 text-xs">
-              <div className="flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-semibold">
-                <Calculator className="w-4 h-4" />
-                <span>Simulasi Perhitungan Harga Rata-Rata Tertimbang (Average Price):</span>
+          {isAddingToHolding && effectiveExistingHolding && numUnits > 0 && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-800 dark:text-emerald-300 font-semibold">
+                <div className="flex items-center gap-1.5">
+                  <Calculator className="w-4 h-4" />
+                  <span>Penyesuaian Otomatis Harga Rata-Rata &amp; Jumlah Kepemilikan:</span>
+                </div>
+                {!presetHolding && (
+                  <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                    Digabung dengan {effectiveExistingHolding.ticker} yang sudah dimiliki
+                  </span>
+                )}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-emerald-900 dark:text-emerald-200 font-mono pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-emerald-900 dark:text-emerald-200 font-mono pt-1">
                 <div>
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Total Unit Baru:</p>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {categoryType === 'saham_idx' ? 'Saham Dibeli:' : 'Unit / Berat Dibeli:'}
+                  </p>
                   <p className="font-bold text-sm">
-                    {effectiveTotalUnits} {unitLabel}
+                    {categoryType === 'saham_idx'
+                      ? `${addedSharesCount.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar`
+                      : `${numUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel}`}
+                  </p>
+                  {categoryType === 'saham_idx' && (
+                    <p className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                      ({numUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} {activeUnitLabel})
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Total Kepemilikan Baru:</p>
+                  <p className="font-bold text-sm">
+                    {categoryType === 'saham_idx'
+                      ? `${totalSharesAfterAdd.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar`
+                      : `${effectiveTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel}`}
+                  </p>
+                  <p className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                    {categoryType === 'saham_idx'
+                      ? `${effectiveTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel} (lama: ${prevTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })})`
+                      : `Sebelumnya: ${prevTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${activeUnitLabel}`}
                   </p>
                 </div>
                 <div>
@@ -1259,8 +1422,11 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
                     {formatUnitPrice(
                       effectiveWeightedAvg,
                       currency,
-                      presetHolding?.assetClass ?? (categoryType === 'rdpu' ? fundSubClass : undefined)
+                      effectiveExistingHolding.assetClass
                     )}
+                  </p>
+                  <p className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                    Lama: {formatUnitPrice(effectiveExistingHolding.avgBuyPrice, currency, effectiveExistingHolding.assetClass)}
                   </p>
                 </div>
               </div>
@@ -1268,21 +1434,42 @@ export const AssetFormModal: React.FC<AssetFormModalProps> = ({
           )}
 
           {mode === 'new_purchase' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Sumber Dompet Pembayaran Kas (Saldo Dipotong)
+            <div className="space-y-2.5">
+              <div>
+                <label htmlFor="asset-wallet-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Sumber Dompet Pembayaran Kas (Saldo Dipotong)
+                </label>
+                <select
+                  id="asset-wallet-select"
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                  style={OPTION_STYLE}
+                  className={SELECT_BASE_CLASSES}
+                >
+                  {availableWallets.map((w) => (
+                    <option
+                      key={w.id}
+                      value={w.id}
+                      style={OPTION_STYLE}
+                      className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                    >
+                      {w.name} ({formatCurrency(w.balance, w.currency)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recordAsExpense}
+                  onChange={(e) => setRecordAsExpense(e.target.checked)}
+                  className="rounded border-slate-400 text-emerald-600"
+                />
+                <span>
+                  Catat ke halaman Pengeluaran (kategori <strong>Pembelian Investasi</strong>)
+                </span>
               </label>
-              <select
-                value={walletId}
-                onChange={(e) => setWalletId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-              >
-                {state.wallets.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({formatCurrency(w.balance, w.currency)})
-                  </option>
-                ))}
-              </select>
             </div>
           )}
 

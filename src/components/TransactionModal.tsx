@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { DEFAULT_STANDARD_WALLETS } from '../data/defaultState';
 import { fetchLiveForexRates } from '../services/forexClient';
 import { fetchSingleGoogleQuote } from '../services/googleFinanceClient';
 import {
@@ -8,6 +9,7 @@ import {
   FinanceAppState,
   InvestmentHolding,
   TransactionType,
+  WalletAccount,
 } from '../types/finance';
 import {
   ASSET_CLASS_LIST,
@@ -26,6 +28,31 @@ import {
   MUTUAL_FUND_PRESETS,
   toIDR,
 } from '../utils/financeMath';
+
+// Explicit high-contrast styling for Mobile & Tablet (iOS Safari, Android Chrome, Samsung Internet)
+const SELECT_BASE_CLASSES =
+  'w-full min-h-[44px] rounded-lg border border-slate-700 bg-[#0F172A] text-[#F8FAFC] px-3 py-2.5 text-sm font-medium focus:ring-2 focus:ring-[#0072B2] focus:outline-none transition-colors shadow-sm cursor-pointer';
+
+const OPTION_STYLE: React.CSSProperties = {
+  backgroundColor: '#0F172A',
+  color: '#F8FAFC',
+};
+
+const getDefaultWalletForType = (
+  txType: TransactionType,
+  walletsList: WalletAccount[]
+): string => {
+  if (txType === 'buy_investment') {
+    const rdn = walletsList.find(
+      (w) => w.type === 'rdn' || w.name.toLowerCase().includes('rdn')
+    );
+    if (rdn) return rdn.id;
+  }
+  const mainWallet = walletsList.find(
+    (w) => w.id === 'w-main' || w.name.toLowerCase().includes('rekening utama')
+  );
+  return mainWallet?.id ?? walletsList[0]?.id ?? 'w-main';
+};
 
 export interface TransactionSubmitPayload {
   type: TransactionType;
@@ -95,16 +122,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const availableWallets: WalletAccount[] = useMemo(() => {
+    if (Array.isArray(state.wallets) && state.wallets.length > 0) {
+      return state.wallets;
+    }
+    return DEFAULT_STANDARD_WALLETS;
+  }, [state.wallets]);
+
   const [type, setType] = useState<TransactionType>(initialType);
   const [date, setDate] = useState(todayStr);
-  const [walletId, setWalletId] = useState(state.wallets[0]?.id ?? '');
-  const [targetWalletId, setTargetWalletId] = useState(
-    state.wallets[1]?.id ?? state.wallets[0]?.id ?? ''
-  );
+  const [walletId, setWalletId] = useState<string>(() => {
+    const list = state.wallets && state.wallets.length > 0 ? state.wallets : DEFAULT_STANDARD_WALLETS;
+    return getDefaultWalletForType(initialType, list);
+  });
+  const [targetWalletId, setTargetWalletId] = useState<string>(() => {
+    const list = state.wallets && state.wallets.length > 0 ? state.wallets : DEFAULT_STANDARD_WALLETS;
+    const defW = getDefaultWalletForType(initialType, list);
+    const alt = list.find((w) => w.id !== defW) ?? list[1] ?? list[0];
+    return alt?.id ?? defW;
+  });
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Gaji Bulanan');
-  const [buyAsExpense, setBuyAsExpense] = useState(false);
-  const [planTargetIdr, setPlanTargetIdr] = useState('');
+  const [buyAsExpense, setBuyAsExpense] = useState(true);
   const [note, setNote] = useState('');
 
   // Investment specific
@@ -114,6 +153,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [ticker, setTicker] = useState('');
   const [assetName, setAssetName] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('IDR');
+  const [capitalDeposited, setCapitalDeposited] = useState('');
+  const [depositCurrency, setDepositCurrency] = useState<'IDR' | 'NATIVE'>('IDR');
   const [units, setUnits] = useState('');
   const [unitLabel, setUnitLabel] = useState<InvestmentHolding['unitLabel']>('lembar');
   const [unitPrice, setUnitPrice] = useState('');
@@ -129,29 +170,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [lookupInfo, setLookupInfo] = useState('');
   const [error, setError] = useState('');
 
-  const computeUnitsFromTargetIdr = (
-    targetIdr: number,
-    pricePerUnit: number,
-    itemAssetClass: AssetClass,
-    itemCurrency: CurrencyCode,
-    itemUnitLabel: InvestmentHolding['unitLabel']
-  ): string => {
-    if (!targetIdr || targetIdr <= 0 || !pricePerUnit || pricePerUnit <= 0) return '';
-    const mult = itemUnitLabel === 'lot' ? 100 : 1;
-    if (itemAssetClass === 'valas') {
-      return String(Number((targetIdr / pricePerUnit).toFixed(4)));
-    }
-    const unitCostIdr = toIDR(
-      pricePerUnit * mult,
-      itemCurrency,
-      state.market.usdIdrRate,
-      state.market.sgdIdrRate ?? 11900,
-      state.market.sarIdrRate ?? 4250
-    );
-    if (unitCostIdr <= 0) return '';
-    return String(Number((targetIdr / unitCostIdr).toFixed(4)));
-  };
-
   useEffect(() => {
     if (!isOpen) return;
     setError('');
@@ -162,14 +180,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setType(initialType);
     setDate(todayStr);
     setDeductFromWallet(true);
-    setBuyAsExpense(Boolean(presetPlanExecution));
-    setPlanTargetIdr(presetPlanExecution ? String(presetPlanExecution.monthlyTargetIdr) : '');
+    setBuyAsExpense(true);
+    setCapitalDeposited(presetPlanExecution ? String(presetPlanExecution.monthlyTargetIdr) : '');
+    setDepositCurrency('IDR');
+    setUnits('');
     setNote('');
 
-    if (state.wallets.length > 0) {
-      setWalletId(state.wallets[0].id);
-      setTargetWalletId(state.wallets[1]?.id ?? state.wallets[0].id);
-    }
+    // Ensure walletId is automatically selected according to tx type and never empty
+    const defWalletId = getDefaultWalletForType(initialType, availableWallets);
+    setWalletId(defWalletId);
+    const defTargetWallet =
+      availableWallets.find((w) => w.id !== defWalletId) ?? availableWallets[1] ?? availableWallets[0];
+    setTargetWalletId(defTargetWallet?.id ?? defWalletId);
+
     if (initialType === 'expense') {
       setCategory('Kebutuhan Rumah Tangga');
     } else if (initialType === 'income') {
@@ -191,9 +214,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
       const preferredWalletCurrency = p.assetClass === 'valas' ? 'IDR' : p.currency;
       const matchWallet =
-        state.wallets.find((w) => w.currency === preferredWalletCurrency) ??
-        state.wallets.find((w) => w.currency === 'IDR') ??
-        state.wallets[0];
+        availableWallets.find((w) => w.currency === preferredWalletCurrency) ??
+        availableWallets.find((w) => w.currency === 'IDR') ??
+        availableWallets[0];
       if (matchWallet) setWalletId(matchWallet.id);
 
       if (matched) {
@@ -210,15 +233,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setValasSellPrice(
           matched.assetClass === 'valas' ? String(getValasSellRateIdr(matched.currency, state.market)) : ''
         );
-        setUnits(
-          computeUnitsFromTargetIdr(
-            p.monthlyTargetIdr,
-            rate,
-            matched.assetClass,
-            matched.currency,
-            matched.unitLabel
-          )
-        );
+        setCapitalDeposited(String(p.monthlyTargetIdr));
+        setDepositCurrency('IDR');
       } else {
         setBuyMode('new');
         setAssetClass(p.assetClass);
@@ -258,15 +274,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         }
 
         setUnitPrice(initialPrice > 0 ? String(initialPrice) : '');
-        setUnits(
-          computeUnitsFromTargetIdr(
-            p.monthlyTargetIdr,
-            initialPrice,
-            p.assetClass,
-            p.currency,
-            p.unitLabel
-          )
-        );
+        setCapitalDeposited(String(p.monthlyTargetIdr));
+        setDepositCurrency('IDR');
       }
       return;
     }
@@ -290,9 +299,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           h.assetClass === 'valas' ? String(getValasSellRateIdr(h.currency, state.market)) : ''
         );
         setUnits('');
+        setCapitalDeposited('');
+        setDepositCurrency('IDR');
         const preferredWalletCurrency = h.assetClass === 'valas' ? 'IDR' : h.currency;
         const matchWallet =
-          state.wallets.find((w) => w.currency === preferredWalletCurrency) ?? state.wallets[0];
+          availableWallets.find((w) => w.currency === preferredWalletCurrency) ?? availableWallets[0];
         if (matchWallet) setWalletId(matchWallet.id);
         return;
       }
@@ -330,7 +341,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
       const preferredWalletCurrency = presetAssetClass === 'valas' ? 'IDR' : meta.defaultCurrency;
       const matchWallet =
-        state.wallets.find((w) => w.currency === preferredWalletCurrency) ?? state.wallets[0];
+        availableWallets.find((w) => w.currency === preferredWalletCurrency) ?? availableWallets[0];
       if (matchWallet) setWalletId(matchWallet.id);
     }
   }, [
@@ -340,7 +351,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     presetHoldingId,
     presetPlanExecution,
     state.holdings,
-    state.wallets,
+    availableWallets,
     state.market,
     todayStr,
   ]);
@@ -356,7 +367,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const selectedWallet = state.wallets.find((w) => w.id === walletId) ?? state.wallets[0];
+  const selectedWallet =
+    availableWallets.find((w) => w.id === walletId) ??
+    availableWallets[0] ??
+    DEFAULT_STANDARD_WALLETS[0];
   const activeHolding = state.holdings.find((h) => h.id === selectedHoldingId);
 
   const handleAssetClassChange = (nextClass: AssetClass) => {
@@ -390,7 +404,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setValasSellPrice('');
     }
     const preferredWalletCurrency = nextClass === 'valas' ? 'IDR' : meta.defaultCurrency;
-    const matchWallet = state.wallets.find((w) => w.currency === preferredWalletCurrency);
+    const matchWallet =
+      availableWallets.find((w) => w.currency === preferredWalletCurrency) ??
+      availableWallets.find((w) => w.type === 'rdn') ??
+      availableWallets[0];
     if (matchWallet) setWalletId(matchWallet.id);
   };
 
@@ -534,7 +551,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       if (buyMode === 'new') {
         setAssetName(quote.name);
         setCurrency(resolvedCurrency);
-        const matchWallet = state.wallets.find((w) => w.currency === resolvedCurrency);
+        const matchWallet = availableWallets.find((w) => w.currency === resolvedCurrency);
         if (matchWallet) setWalletId(matchWallet.id);
         if (typeof quote.dividendYield === 'number' && Number.isFinite(quote.dividendYield)) {
           setDividendYield(String(quote.dividendYield));
@@ -555,6 +572,84 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setLookupLoading(false);
     }
   };
+
+  const autoMatchedHolding =
+    type === 'buy_investment' && buyMode === 'new' && ticker.trim()
+      ? state.holdings.find(
+          (h) =>
+            h.ticker.trim().toUpperCase() === ticker.trim().toUpperCase() &&
+            h.assetClass === assetClass
+        )
+      : undefined;
+
+  const buyTargetHolding =
+    type === 'buy_investment'
+      ? buyMode === 'existing'
+        ? activeHolding
+        : autoMatchedHolding
+      : undefined;
+
+  const activeInvestAssetClass: AssetClass | undefined =
+    type === 'buy_investment'
+      ? buyTargetHolding?.assetClass ?? assetClass
+      : type === 'sell_investment'
+        ? activeHolding?.assetClass
+        : undefined;
+
+  const activeHoldingCurrency: CurrencyCode =
+    type === 'buy_investment'
+      ? buyTargetHolding?.currency ?? (assetClass === 'valas' && currency === 'IDR' ? 'USD' : currency)
+      : type === 'sell_investment'
+        ? activeHolding?.currency ?? 'IDR'
+        : selectedWallet?.currency ?? 'IDR';
+
+  const activeCurrency: CurrencyCode =
+    activeInvestAssetClass === 'valas' ? 'IDR' : activeHoldingCurrency;
+
+  const effectiveBuyUnitLabel: InvestmentHolding['unitLabel'] =
+    buyTargetHolding?.unitLabel ?? unitLabel;
+  const buyMult = effectiveBuyUnitLabel === 'lot' ? 100 : 1;
+  const numBuyPrice = Number(unitPrice) || 0;
+  const numCapitalInput = Math.max(0, Number(capitalDeposited) || 0);
+  const fxRateBuy =
+    activeHoldingCurrency === 'USD'
+      ? state.market.usdIdrRate || 16000
+      : activeHoldingCurrency === 'SGD'
+        ? state.market.sgdIdrRate || 11900
+        : activeHoldingCurrency === 'SAR'
+          ? state.market.sarIdrRate || 4250
+          : 1;
+
+  const capitalInPaymentCurrency =
+    activeInvestAssetClass === 'valas' || activeHoldingCurrency === 'IDR' || depositCurrency === 'NATIVE'
+      ? numCapitalInput
+      : fxRateBuy > 0
+        ? numCapitalInput / fxRateBuy
+        : 0;
+
+  const computedBuyUnits =
+    numBuyPrice > 0 && capitalInPaymentCurrency > 0
+      ? Number((capitalInPaymentCurrency / (numBuyPrice * buyMult)).toFixed(6))
+      : 0;
+
+  const computedBuyShares =
+    effectiveBuyUnitLabel === 'lot' ? computedBuyUnits * 100 : computedBuyUnits;
+
+  const buyPrevUnits = buyTargetHolding
+    ? buyTargetHolding.assetClass === 'valas'
+      ? getValasBalanceBreakdown(buyTargetHolding).totalUnits
+      : buyTargetHolding.units
+    : 0;
+  const buyTotalUnitsAfter = buyPrevUnits + computedBuyUnits;
+  const buyTotalSharesAfter =
+    effectiveBuyUnitLabel === 'lot' ? buyTotalUnitsAfter * 100 : buyTotalUnitsAfter;
+  const buyWeightedAvgAfter = (() => {
+    if (!buyTargetHolding || buyTotalUnitsAfter <= 0) return numBuyPrice;
+    return (
+      (buyPrevUnits * buyTargetHolding.avgBuyPrice + computedBuyUnits * numBuyPrice) /
+      buyTotalUnitsAfter
+    );
+  })();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -600,24 +695,29 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
 
     if (type === 'buy_investment') {
-      const u = Number(units);
       const p = Number(unitPrice);
-      if (!u || u <= 0 || !p || p <= 0) {
-        setError('Masukkan jumlah unit dan harga per unit yang valid.');
+      const u = computedBuyUnits;
+      if (numCapitalInput <= 0 || !p || p <= 0 || !u || u <= 0) {
+        setError('Masukkan Modal yang Disetor dan harga beli per unit yang valid.');
         return;
       }
-      if (buyMode === 'existing') {
-        if (!activeHolding) {
-          setError('Pilih aset investasi yang ingin ditambah.');
-          return;
-        }
-        const multiplier = activeHolding.unitLabel === 'lot' ? 100 : 1;
+      if (buyMode === 'existing' && !activeHolding) {
+        setError('Pilih aset investasi yang ingin ditambah.');
+        return;
+      }
+      if (buyMode === 'new' && !ticker.trim()) {
+        setError('Masukkan kode / ticker instrumen (mis. BBCA, NVDA, VOO, RDPU, ANTAM).');
+        return;
+      }
+
+      if (buyTargetHolding) {
+        const multiplier = buyTargetHolding.unitLabel === 'lot' ? 100 : 1;
         const totalAmt = u * multiplier * p;
         const cashCurrency: CurrencyCode =
-          activeHolding.assetClass === 'valas' ? 'IDR' : activeHolding.currency;
+          buyTargetHolding.assetClass === 'valas' ? 'IDR' : buyTargetHolding.currency;
         const marketPrice =
-          activeHolding.assetClass === 'valas'
-            ? Number(valasSellPrice) || getValasSellRateIdr(activeHolding.currency, state.market)
+          buyTargetHolding.assetClass === 'valas'
+            ? Number(valasSellPrice) || getValasSellRateIdr(buyTargetHolding.currency, state.market)
             : p;
         onSubmit({
           type: 'buy_investment',
@@ -625,15 +725,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           walletId: selectedWallet.id,
           amount: totalAmt,
           currency: cashCurrency,
-          holdingCurrency: activeHolding.currency,
+          holdingCurrency: buyTargetHolding.currency,
           category: buyAsExpense
             ? 'Pembelian Investasi'
-            : `Beli ${ASSET_CLASS_MAP[activeHolding.assetClass].shortLabel}`,
+            : `Beli ${ASSET_CLASS_MAP[buyTargetHolding.assetClass].shortLabel}`,
           note:
             note.trim() ||
-            `Pembelian tambahan ${u} ${activeHolding.unitLabel} ${activeHolding.ticker}`,
-          holdingId: activeHolding.id,
-          assetClass: activeHolding.assetClass,
+            `Pembelian tambahan ${u.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${buyTargetHolding.unitLabel} ${buyTargetHolding.ticker}`,
+          holdingId: buyTargetHolding.id,
+          assetClass: buyTargetHolding.assetClass,
           units: u,
           unitPrice: p,
           marketPrice,
@@ -642,10 +742,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         onClose();
         return;
       } else {
-        if (!ticker.trim()) {
-          setError('Masukkan kode / ticker instrumen (mis. BBCA, NVDA, VOO, RDPU, ANTAM).');
-          return;
-        }
         const multiplier = unitLabel === 'lot' ? 100 : 1;
         const totalAmt = u * multiplier * p;
         const resolvedHoldingCurrency: CurrencyCode =
@@ -665,7 +761,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           category: buyAsExpense
             ? 'Pembelian Investasi'
             : `Beli ${ASSET_CLASS_MAP[assetClass].shortLabel}`,
-          note: note.trim() || `Pembelian baru ${u} ${unitLabel} ${ticker.trim().toUpperCase()}`,
+          note:
+            note.trim() ||
+            `Pembelian baru ${u.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${unitLabel} ${ticker.trim().toUpperCase()}`,
           newTicker: ticker.trim().toUpperCase(),
           newName: assetName.trim() || ticker.trim().toUpperCase(),
           assetClass,
@@ -752,37 +850,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const estimatedBuyTotal = (() => {
+    if (type === 'buy_investment') {
+      return capitalInPaymentCurrency;
+    }
     const u = Number(units) || 0;
     const p = Number(unitPrice) || 0;
-    const lbl =
-      type === 'buy_investment' && buyMode === 'existing'
-        ? activeHolding?.unitLabel ?? 'unit'
-        : type === 'sell_investment'
-          ? activeHolding?.unitLabel ?? 'unit'
-          : unitLabel;
+    const lbl = activeHolding?.unitLabel ?? 'unit';
     const mult = lbl === 'lot' ? 100 : 1;
     return u * mult * p;
   })();
-
-  const activeInvestAssetClass: AssetClass | undefined =
-    type === 'buy_investment' && buyMode === 'existing'
-      ? activeHolding?.assetClass
-      : type === 'sell_investment'
-        ? activeHolding?.assetClass
-        : type === 'buy_investment'
-          ? assetClass
-          : undefined;
-
-  const activeCurrency: CurrencyCode =
-    activeInvestAssetClass === 'valas'
-      ? 'IDR'
-      : type === 'buy_investment' && buyMode === 'existing'
-        ? activeHolding?.currency ?? 'IDR'
-        : type === 'sell_investment'
-          ? activeHolding?.currency ?? 'IDR'
-          : type === 'buy_investment'
-            ? currency
-            : selectedWallet?.currency ?? 'IDR';
 
   const isActiveNavAsset = isMutualFundNavAsset(activeInvestAssetClass);
   const activeSellValasBreakdown =
@@ -799,17 +875,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 backdrop-blur-sm overflow-y-auto">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="tx-modal-title"
-        className="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl my-8"
+        className="w-full max-w-xl rounded-xl border border-slate-700/80 bg-slate-900 p-4 sm:p-6 shadow-2xl my-6 relative z-10 text-slate-100"
       >
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-700/80">
           <h2
             id="tx-modal-title"
-            className="font-display text-lg font-bold text-slate-900 dark:text-slate-100"
+            className="font-display text-lg font-bold text-slate-100"
           >
             Catat Transaksi Keuangan &amp; Investasi
           </h2>
@@ -817,14 +893,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Transaction Type Tabs */}
-        <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 bg-slate-800/90 rounded-lg">
           {(
             [
               ['buy_investment', 'Beli Aset'],
@@ -841,6 +917,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 setType(key);
                 setError('');
                 setLookupInfo('');
+                // Automatically select the optimal default wallet for this transaction type
+                const nextWalletId = getDefaultWalletForType(key, availableWallets);
+                setWalletId(nextWalletId);
+                if (key === 'transfer') {
+                  const nextTarget =
+                    availableWallets.find((w) => w.id !== nextWalletId) ??
+                    availableWallets[1] ??
+                    availableWallets[0];
+                  setTargetWalletId(nextTarget?.id ?? nextWalletId);
+                }
                 if (key === 'income') setCategory('Gaji / Penghasilan');
                 if (key === 'expense') setCategory('Kebutuhan Bulanan');
                 if (key === 'sell_investment' && activeHolding) {
@@ -865,10 +951,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   );
                 }
               }}
-              className={`px-2 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-2 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 type === key
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
               }`}
             >
               {label}
@@ -879,29 +965,38 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="tx-date-input" className="block text-xs font-semibold text-slate-200 mb-1">
                 Tanggal
               </label>
               <input
+                id="tx-date-input"
                 type="date"
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                style={OPTION_STYLE}
+                className="w-full min-h-[44px] rounded-lg border border-slate-700 bg-[#0F172A] px-3 py-2 text-sm font-mono text-[#F8FAFC] focus:ring-2 focus:ring-[#0072B2] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="tx-wallet-select" className="block text-xs font-semibold text-slate-200 mb-1">
                 {type === 'sell_investment' || type === 'income' ? 'Masuk ke Dompet' : 'Sumber Dompet'}
               </label>
               <select
+                id="tx-wallet-select"
                 value={walletId}
                 onChange={(e) => setWalletId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                style={OPTION_STYLE}
+                className={SELECT_BASE_CLASSES}
               >
-                {state.wallets.map((w) => (
-                  <option key={w.id} value={w.id}>
+                {availableWallets.map((w) => (
+                  <option
+                    key={w.id}
+                    value={w.id}
+                    style={OPTION_STYLE}
+                    className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                  >
                     {w.name} ({formatCurrency(w.balance, w.currency)})
                   </option>
                 ))}
@@ -913,16 +1008,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <>
               {type === 'transfer' ? (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="tx-target-wallet-select" className="block text-xs font-semibold text-slate-200 mb-1">
                     Dompet Tujuan
                   </label>
                   <select
+                    id="tx-target-wallet-select"
                     value={targetWalletId}
                     onChange={(e) => setTargetWalletId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                    style={OPTION_STYLE}
+                    className={SELECT_BASE_CLASSES}
                   >
-                    {state.wallets.map((w) => (
-                      <option key={w.id} value={w.id}>
+                    {availableWallets.map((w) => (
+                      <option
+                        key={w.id}
+                        value={w.id}
+                        style={OPTION_STYLE}
+                        className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                      >
                         {w.name} ({w.currency})
                       </option>
                     ))}
@@ -994,13 +1096,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       Tautkan ke Aset Investasi (Untuk Dividen &amp; Pajak DJP)
                     </label>
                     <select
+                      id="tx-income-holding-select"
                       value={incomeHoldingId}
                       onChange={(e) => setIncomeHoldingId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                      style={OPTION_STYLE}
+                      className={SELECT_BASE_CLASSES}
                     >
-                      <option value="">Tidak ditautkan (Pemasukan umum)</option>
+                      <option value="" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC]">
+                        Tidak ditautkan (Pemasukan umum)
+                      </option>
                       {state.holdings.map((h) => (
-                        <option key={h.id} value={h.id}>
+                        <option
+                          key={h.id}
+                          value={h.id}
+                          style={OPTION_STYLE}
+                          className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                        >
                           {h.ticker} — {h.name} ({ASSET_CLASS_MAP[h.assetClass].shortLabel})
                         </option>
                       ))}
@@ -1011,16 +1122,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           )}
 
           {type === 'buy_investment' && (
-            <div className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-3.5 pt-2 border-t border-slate-700/80">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setBuyMode('new')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                       buyMode === 'new'
-                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                        ? 'border-blue-500 bg-blue-600 text-white'
+                        : 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'
                     }`}
                   >
                     Instrumen Baru
@@ -1029,10 +1140,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setBuyMode('existing')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                         buyMode === 'existing'
-                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                          ? 'border-blue-500 bg-blue-600 text-white'
+                          : 'border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'
                       }`}
                     >
                       Tambah Kepemilikan Ada
@@ -1044,7 +1155,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   type="button"
                   onClick={() => void handleLookupGooglePrice()}
                   disabled={lookupLoading}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/50 bg-blue-950/40 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-900/60 disabled:opacity-60 transition-colors"
                 >
                   <Search className="w-3.5 h-3.5" />
                   <span>{lookupLoading ? 'Mencari...' : 'Cek Harga Google Finance'}</span>
@@ -1053,10 +1164,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
               {buyMode === 'existing' ? (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="tx-existing-holding-select" className="block text-xs font-semibold text-slate-200 mb-1">
                     Pilih Aset Portofolio
                   </label>
                   <select
+                    id="tx-existing-holding-select"
                     value={selectedHoldingId}
                     onChange={(e) => {
                       setSelectedHoldingId(e.target.value);
@@ -1071,10 +1183,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         }
                       }
                     }}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                    style={OPTION_STYLE}
+                    className={SELECT_BASE_CLASSES}
                   >
                     {state.holdings.map((h) => (
-                      <option key={h.id} value={h.id}>
+                      <option
+                        key={h.id}
+                        value={h.id}
+                        style={OPTION_STYLE}
+                        className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                      >
                         {h.ticker} — {h.name} ({ASSET_CLASS_MAP[h.assetClass].shortLabel})
                       </option>
                     ))}
@@ -1084,16 +1202,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      <label htmlFor="tx-asset-class-select" className="block text-xs font-semibold text-slate-200 mb-1">
                         Kelas Instrumen Investasi
                       </label>
                       <select
+                        id="tx-asset-class-select"
                         value={assetClass}
                         onChange={(e) => handleAssetClassChange(e.target.value as AssetClass)}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                        style={OPTION_STYLE}
+                        className={SELECT_BASE_CLASSES}
                       >
                         {ASSET_CLASS_LIST.map((ac) => (
-                          <option key={ac.id} value={ac.id}>
+                          <option
+                            key={ac.id}
+                            value={ac.id}
+                            style={OPTION_STYLE}
+                            className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                          >
                             {ac.label}
                           </option>
                         ))}
@@ -1101,11 +1226,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      <label htmlFor="tx-currency-select" className="block text-xs font-semibold text-slate-200 mb-1">
                         {assetClass === 'valas' ? 'Valas (BSI Multicurrency)' : 'Mata Uang Aset'}
                       </label>
                       {assetClass === 'valas' ? (
                         <select
+                          id="tx-currency-select"
                           value={currency === 'IDR' ? 'USD' : currency}
                           onChange={(e) => {
                             const nextCur = e.target.value as CurrencyCode;
@@ -1119,22 +1245,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                             setExpectedCagr('0');
                             setHistoricalCagr('0');
                           }}
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                          style={OPTION_STYLE}
+                          className={SELECT_BASE_CLASSES}
                         >
-                          <option value="USD">USD — Mudharabah (BSI)</option>
-                          <option value="SGD">SGD — Wadiah (BSI)</option>
-                          <option value="SAR">SAR — Riyal Saudi</option>
+                          <option value="USD" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            USD — Mudharabah (BSI)
+                          </option>
+                          <option value="SGD" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            SGD — Wadiah (BSI)
+                          </option>
+                          <option value="SAR" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            SAR — Riyal Saudi
+                          </option>
                         </select>
                       ) : (
                         <select
+                          id="tx-currency-select"
                           value={currency}
                           onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                          style={OPTION_STYLE}
+                          className={SELECT_BASE_CLASSES}
                         >
-                          <option value="IDR">IDR (Rupiah)</option>
-                          <option value="USD">USD (Dolar AS)</option>
-                          <option value="SGD">SGD (Dolar Singapura)</option>
-                          <option value="SAR">SAR (Riyal Saudi)</option>
+                          <option value="IDR" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            IDR (Rupiah)
+                          </option>
+                          <option value="USD" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            USD (Dolar AS)
+                          </option>
+                          <option value="SGD" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            SGD (Dolar Singapura)
+                          </option>
+                          <option value="SAR" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">
+                            SAR (Riyal Saudi)
+                          </option>
                         </select>
                       )}
                     </div>
@@ -1191,45 +1334,84 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </p>
               )}
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Jumlah ({buyMode === 'existing' ? activeHolding?.unitLabel : unitLabel})
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Modal yang Disetor ({activeInvestAssetClass !== 'valas' && activeHoldingCurrency !== 'IDR' && depositCurrency === 'IDR' ? 'IDR' : activeCurrency})
+                    </label>
+                    {activeInvestAssetClass !== 'valas' && activeHoldingCurrency !== 'IDR' && (
+                      <div className="inline-flex rounded-md border border-slate-700 overflow-hidden text-[10px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => setDepositCurrency('IDR')}
+                          className={`px-1.5 py-0.5 transition-colors ${
+                            depositCurrency === 'IDR'
+                              ? 'bg-emerald-600 text-white font-semibold'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          IDR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDepositCurrency('NATIVE')}
+                          className={`px-1.5 py-0.5 transition-colors ${
+                            depositCurrency === 'NATIVE'
+                              ? 'bg-emerald-600 text-white font-semibold'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {activeHoldingCurrency}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="number"
                     min="0"
                     step="any"
                     required
-                    value={units}
-                    onChange={(e) => setUnits(e.target.value)}
-                    placeholder="0"
+                    value={capitalDeposited}
+                    onChange={(e) => setCapitalDeposited(e.target.value)}
+                    placeholder="Mis. 1000000"
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
                   />
+                  {computedBuyUnits > 0 && (
+                    <p className="text-[11px] text-emerald-400 font-mono mt-0.5">
+                      {activeInvestAssetClass === 'saham_idx'
+                        ? `≈ ${computedBuyShares.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar (${computedBuyUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${effectiveBuyUnitLabel})`
+                        : activeInvestAssetClass === 'valas'
+                          ? `≈ ${formatCurrency(computedBuyUnits, activeHoldingCurrency)}`
+                          : `≈ ${computedBuyUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${effectiveBuyUnitLabel}`}
+                    </p>
+                  )}
                 </div>
 
-                {buyMode === 'new' && (
+                {buyMode === 'new' && !buyTargetHolding && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="tx-unit-label-select" className="block text-xs font-semibold text-slate-200 mb-1">
                       Satuan
                     </label>
                     <select
+                      id="tx-unit-label-select"
                       value={unitLabel}
                       onChange={(e) =>
                         setUnitLabel(e.target.value as InvestmentHolding['unitLabel'])
                       }
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                      style={OPTION_STYLE}
+                      className={SELECT_BASE_CLASSES}
                     >
-                      <option value="lembar">lembar</option>
-                      <option value="lot">lot (100 lbr)</option>
-                      <option value="share">share</option>
-                      <option value="unit">unit (RD)</option>
-                      <option value="gram">gram (Emas)</option>
+                      <option value="lembar" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">lembar</option>
+                      <option value="lot" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">lot (100 lbr)</option>
+                      <option value="share" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">share</option>
+                      <option value="unit" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">unit (RD)</option>
+                      <option value="gram" style={OPTION_STYLE} className="bg-[#0F172A] text-[#F8FAFC] py-2">gram (Emas)</option>
                     </select>
                   </div>
                 )}
 
-                <div className={buyMode === 'existing' ? 'col-span-2' : ''}>
+                <div className={buyMode === 'existing' || buyTargetHolding ? 'sm:col-span-2' : ''}>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {activeInvestAssetClass === 'valas'
                       ? 'Kurs Beli Valas (IDR)'
@@ -1250,7 +1432,55 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
               </div>
 
-              {buyMode === 'new' && (
+              {buyTargetHolding && computedBuyUnits > 0 && (
+                <div className="rounded-xl border border-emerald-800/70 bg-emerald-950/35 p-3 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-300 font-semibold">
+                    <span>Penyesuaian Otomatis Harga Rata-Rata ({buyTargetHolding.ticker}):</span>
+                    <span className="text-[11px] font-mono text-emerald-400">
+                      {buyMode === 'new' ? 'Digabung ke aset yang sudah dimiliki' : 'Average Up / Down'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-emerald-100">
+                    <div>
+                      <span className="text-[10px] text-emerald-400 block">
+                        {activeInvestAssetClass === 'saham_idx' ? 'Saham Dibeli:' : 'Unit Dibeli:'}
+                      </span>
+                      <span className="font-bold">
+                        {activeInvestAssetClass === 'saham_idx'
+                          ? `${computedBuyShares.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar (${computedBuyUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${effectiveBuyUnitLabel})`
+                          : activeInvestAssetClass === 'valas'
+                            ? formatCurrency(computedBuyUnits, buyTargetHolding.currency)
+                            : `${computedBuyUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${effectiveBuyUnitLabel}`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-emerald-400 block">Total Kepemilikan Baru:</span>
+                      <span className="font-bold">
+                        {activeInvestAssetClass === 'saham_idx'
+                          ? `${buyTotalSharesAfter.toLocaleString('id-ID', { maximumFractionDigits: 2 })} lembar`
+                          : activeInvestAssetClass === 'valas'
+                            ? formatCurrency(buyTotalUnitsAfter, buyTargetHolding.currency)
+                            : `${buyTotalUnitsAfter.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${effectiveBuyUnitLabel}`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-emerald-400 block">Harga Rata-Rata Baru:</span>
+                      <span className="font-bold">
+                        {formatUnitPrice(
+                          buyWeightedAvgAfter,
+                          buyTargetHolding.currency,
+                          buyTargetHolding.assetClass
+                        )}
+                      </span>
+                      <span className="text-[10px] text-emerald-400/80 block">
+                        Lama: {formatUnitPrice(buyTargetHolding.avgBuyPrice, buyTargetHolding.currency, buyTargetHolding.assetClass)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {buyMode === 'new' && !buyTargetHolding && (
                 <div className={`grid ${assetClass === 'valas' ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
                   {assetClass !== 'valas' && (
                     <div>
@@ -1288,59 +1518,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               )}
 
               {presetPlanExecution && (
-                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/75 dark:bg-emerald-950/25 px-3.5 py-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div>
-                      <span className="font-semibold text-emerald-900 dark:text-emerald-200">
-                        Eksekusi Pos Rencana {presetPlanExecution.planCode}: {presetPlanExecution.planName}
-                      </span>
-                      <p className="mt-0.5 text-[11px] text-emerald-800/85 dark:text-emerald-300/85">
-                        Kategori Pengeluaran otomatis disetel ke <strong>Pembelian Investasi</strong> · Target bulan ini {formatIDR(presetPlanExecution.monthlyTargetIdr)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <label
-                      htmlFor="plan-nominal-idr"
-                      className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200 whitespace-nowrap"
-                    >
-                      Nominal Setoran (IDR):
-                    </label>
-                    <input
-                      id="plan-nominal-idr"
-                      type="number"
-                      min="0"
-                      step="1000"
-                      value={planTargetIdr}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setPlanTargetIdr(raw);
-                        const numIdr = Number(raw);
-                        const pNum = Number(unitPrice);
-                        const activeAc =
-                          buyMode === 'existing' && activeHolding
-                            ? activeHolding.assetClass
-                            : assetClass;
-                        const activeCur =
-                          buyMode === 'existing' && activeHolding
-                            ? activeHolding.currency
-                            : currency;
-                        const activeUnit =
-                          buyMode === 'existing' && activeHolding
-                            ? activeHolding.unitLabel
-                            : unitLabel;
-                        const nextUnits = computeUnitsFromTargetIdr(
-                          numIdr,
-                          pNum,
-                          activeAc,
-                          activeCur,
-                          activeUnit
-                        );
-                        if (nextUnits) setUnits(nextUnits);
-                      }}
-                      className="w-40 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-950 px-2.5 py-1 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
+                <div className="rounded-xl border border-emerald-800/70 bg-emerald-950/30 px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-emerald-200 block">
+                    Eksekusi Pos Rencana {presetPlanExecution.planCode}: {presetPlanExecution.planName}
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-emerald-300/85">
+                    Kategori Pengeluaran otomatis disetel ke <strong>Pembelian Investasi</strong> · Target setoran bulan ini {formatIDR(presetPlanExecution.monthlyTargetIdr)} (sudah diisikan ke kolom Modal yang Disetor)
+                  </p>
                 </div>
               )}
 
@@ -1371,12 +1555,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           )}
 
           {type === 'sell_investment' && (
-            <div className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-3.5 pt-2 border-t border-slate-700/80">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="tx-sell-holding-select" className="block text-xs font-semibold text-slate-200 mb-1">
                   Pilih Aset yang Dijual
                 </label>
                 <select
+                  id="tx-sell-holding-select"
                   value={selectedHoldingId}
                   onChange={(e) => {
                     setSelectedHoldingId(e.target.value);
@@ -1389,20 +1574,31 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       );
                     }
                   }}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                  style={OPTION_STYLE}
+                  className={SELECT_BASE_CLASSES}
                 >
                   {state.holdings.map((h) => {
                     if (h.assetClass === 'valas') {
                       const b = getValasBalanceBreakdown(h);
                       return (
-                        <option key={h.id} value={h.id}>
+                        <option
+                          key={h.id}
+                          value={h.id}
+                          style={OPTION_STYLE}
+                          className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                        >
                           {h.ticker} — Tersedia {formatCurrency(b.availableUnits, h.currency)}
                           {b.blockedUnits > 0 ? ` (Blokir ${formatCurrency(b.blockedUnits, h.currency)})` : ''}
                         </option>
                       );
                     }
                     return (
-                      <option key={h.id} value={h.id}>
+                      <option
+                        key={h.id}
+                        value={h.id}
+                        style={OPTION_STYLE}
+                        className="bg-[#0F172A] text-[#F8FAFC] py-2"
+                      >
                         {h.ticker} — Tersedia {h.units} {h.unitLabel}
                       </option>
                     );

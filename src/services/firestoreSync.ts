@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { DEFAULT_FINANCE_STATE, DEFAULT_INVESTMENT_PLAN } from '../data/defaultState';
+import { DEFAULT_FINANCE_STATE, DEFAULT_INVESTMENT_PLAN, DEFAULT_STANDARD_WALLETS } from '../data/defaultState';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AssetClass,
@@ -764,18 +764,8 @@ export async function replaceCloudPortfolioState(
     for (const d of tSnap.docs) ops.push((b) => b.delete(d.ref));
 
     const walletIdMap = new Map<string, string>();
-    const safeWallets = (nextState.wallets.length > 0
-      ? nextState.wallets
-      : [
-          {
-            id: 'w-main',
-            name: 'Rekening Utama',
-            type: 'bank' as const,
-            currency: 'IDR' as const,
-            balance: 0,
-            institution: 'Bank Pribadi',
-          },
-        ]
+    const safeWallets = (
+      nextState.wallets.length > 0 ? nextState.wallets : DEFAULT_STANDARD_WALLETS
     ).slice(0, 50);
 
     for (const w of safeWallets) {
@@ -1342,7 +1332,10 @@ export async function commitCloudAssetForm(
     const sarRate = currentState.market.sarIdrRate || 4250;
 
     const existingHolding = currentState.holdings.find(
-      (h) => (payload.holdingId && h.id === payload.holdingId) || h.ticker.toUpperCase() === payload.ticker.toUpperCase()
+      (h) =>
+        (payload.holdingId && h.id === payload.holdingId) ||
+        (h.ticker.toUpperCase() === payload.ticker.toUpperCase() &&
+          h.assetClass === payload.assetClass)
     );
 
     if (payload.actionType === 'edit_holding' && existingHolding) {
@@ -1397,12 +1390,17 @@ export async function commitCloudAssetForm(
       if (existingHolding) {
         const isValas = payload.assetClass === 'valas' || existingHolding.assetClass === 'valas';
         const prevBreakdown = getValasBalanceBreakdown(existingHolding);
-        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+        const existingMult = existingHolding.unitLabel === 'lot' ? 100 : 1;
+        const payloadMult = payload.unitLabel === 'lot' ? 100 : 1;
+        const normalizedUnits = isValas
+          ? payload.units
+          : (payload.units * payloadMult) / existingMult;
+        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : normalizedUnits;
         const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
         const nextAvail = prevBreakdown.availableUnits + addAvail;
         const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
-        const addedTotal = isValas ? addAvail + addBlocked : payload.units;
-        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + payload.units;
+        const addedTotal = isValas ? addAvail + addBlocked : normalizedUnits;
+        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + normalizedUnits;
         const prevUnits = isValas ? prevBreakdown.totalUnits : existingHolding.units;
         const weightedAvg =
           totalUnits > 0
@@ -1518,13 +1516,18 @@ export async function commitCloudAssetForm(
         amount: totalCostNative,
         currency: txCurrency,
         walletId: payload.walletId ?? currentState.wallets[0]?.id ?? 'w-main',
-        category: `Beli ${payload.assetClass}`,
+        category:
+          payload.recordAsExpense !== false
+            ? 'Pembelian Investasi'
+            : `Beli ${payload.assetClass}`,
         holdingId: existingHolding?.id,
         ticker: payload.ticker,
         assetClass: payload.assetClass,
         units: purchaseTotalUnits,
         unitPrice: payload.avgBuyPrice,
-        note: payload.note || `Beli ${purchaseTotalUnits} ${payload.unitLabel} ${payload.ticker}`,
+        note:
+          payload.note ||
+          `Beli ${purchaseTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${payload.unitLabel} ${payload.ticker}`,
       };
       batch.set(doc(db, 'users', safeUid, 'transactions', txId), buildTransactionWritePayload(safeUid, txRecord));
 
@@ -1532,15 +1535,19 @@ export async function commitCloudAssetForm(
       if (existingHolding) {
         const isValas = payload.assetClass === 'valas' || existingHolding.assetClass === 'valas';
         const prevBreakdown = getValasBalanceBreakdown(existingHolding);
-        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+        const existingMult = existingHolding.unitLabel === 'lot' ? 100 : 1;
+        const normalizedUnits = isValas
+          ? purchaseTotalUnits
+          : (purchaseTotalUnits * multiplier) / existingMult;
+        const addAvail = isValas ? (payload.availableUnits ?? payload.units) : normalizedUnits;
         const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
         const nextAvail = prevBreakdown.availableUnits + addAvail;
         const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
-        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + payload.units;
+        const totalUnits = isValas ? nextAvail + nextBlocked : existingHolding.units + normalizedUnits;
         const prevUnits = isValas ? prevBreakdown.totalUnits : existingHolding.units;
         const weightedAvg =
           totalUnits > 0
-            ? (prevUnits * existingHolding.avgBuyPrice + purchaseTotalUnits * payload.avgBuyPrice) / totalUnits
+            ? (prevUnits * existingHolding.avgBuyPrice + (isValas ? purchaseTotalUnits : normalizedUnits) * payload.avgBuyPrice) / totalUnits
             : payload.avgBuyPrice;
 
         const updateData: Record<string, unknown> = {

@@ -22,6 +22,7 @@ import { WalletView } from './components/WalletView';
 import {
   DEFAULT_FINANCE_STATE,
   DEFAULT_INVESTMENT_PLAN,
+  DEFAULT_STANDARD_WALLETS,
   loadFinanceState,
   saveFinanceState,
   STORAGE_KEY,
@@ -81,7 +82,7 @@ import {
 } from './types/finance';
 
 const EMPTY_CLOUD_STATE: FinanceAppState = {
-  wallets: [],
+  wallets: DEFAULT_STANDARD_WALLETS,
   holdings: [],
   transactions: [],
   market: DEFAULT_FINANCE_STATE.market,
@@ -209,7 +210,8 @@ export default function App() {
           },
           onWallets: (wallets) => {
             if (!active) return;
-            setState((prev) => ({ ...prev, wallets }));
+            const safeWallets = wallets && wallets.length > 0 ? wallets : DEFAULT_STANDARD_WALLETS;
+            setState((prev) => ({ ...prev, wallets: safeWallets }));
           },
           onHoldings: (holdings) => {
             if (!active) return;
@@ -244,18 +246,16 @@ export default function App() {
     };
   }, [authReady, cloudUid, firebaseUser]);
 
-  // One-time cleanup of any previously seeded RDN or Valas wallets in Firestore
+  // One-time cleanup of any deprecated standalone usd/sgd currency wallets
   const cleanedValasUidRef = useRef<string | null>(null);
   useEffect(() => {
     if (!cloudUid || cloudLoading || state.wallets.length === 0) return;
     if (cleanedValasUidRef.current === cloudUid) return;
     const obsoleteWallets = state.wallets.filter(
       (w) =>
-        w.id === 'w-rdn' ||
         w.id === 'w-usd' ||
         w.id === 'w-sgd' ||
-        w.type === 'usd_cash' ||
-        (w.type === 'rdn' && w.name === 'RDN Investasi')
+        w.type === 'usd_cash'
     );
     cleanedValasUidRef.current = cloudUid;
     if (obsoleteWallets.length === 0) return;
@@ -550,6 +550,9 @@ export default function App() {
     presetAssetClass?: AssetClass,
     presetHoldingId?: string
   ) => {
+    if (!state.wallets || state.wallets.length === 0) {
+      setState((prev) => ({ ...prev, wallets: DEFAULT_STANDARD_WALLETS }));
+    }
     setTxInitialType(type);
     setTxPresetAssetClass(presetAssetClass);
     setTxPresetHoldingId(presetHoldingId);
@@ -558,6 +561,9 @@ export default function App() {
   };
 
   const openPlanExecutionModal = (item: InvestmentPlanItem, activeMonthlyAmountIdr: number) => {
+    if (!state.wallets || state.wallets.length === 0) {
+      setState((prev) => ({ ...prev, wallets: DEFAULT_STANDARD_WALLETS }));
+    }
     setTxInitialType('buy_investment');
     setTxPresetAssetClass(item.assetClass);
     setTxPresetHoldingId(undefined);
@@ -701,17 +707,25 @@ export default function App() {
         });
       } else if (payload.mode === 'existing') {
         const existing = nextHoldings.find(
-          (h) => h.id === payload.holdingId || h.ticker === payload.ticker
+          (h) =>
+            h.id === payload.holdingId ||
+            (h.ticker.toUpperCase() === payload.ticker.toUpperCase() &&
+              h.assetClass === payload.assetClass)
         );
         if (existing) {
           const isValas = payload.assetClass === 'valas' || existing.assetClass === 'valas';
           const prevBreakdown = getValasBalanceBreakdown(existing);
-          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+          const existingMult = existing.unitLabel === 'lot' ? 100 : 1;
+          const payloadMult = payload.unitLabel === 'lot' ? 100 : 1;
+          const normalizedUnits = isValas
+            ? payload.units
+            : (payload.units * payloadMult) / existingMult;
+          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : normalizedUnits;
           const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
           const nextAvail = prevBreakdown.availableUnits + addAvail;
           const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
-          const addedTotal = isValas ? addAvail + addBlocked : payload.units;
-          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + payload.units;
+          const addedTotal = isValas ? addAvail + addBlocked : normalizedUnits;
+          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + normalizedUnits;
           const prevUnits = isValas ? prevBreakdown.totalUnits : existing.units;
           const weightedAvg =
             totalUnits > 0
@@ -803,6 +817,13 @@ export default function App() {
           }
         }
 
+        const existing = nextHoldings.find(
+          (h) =>
+            h.id === payload.holdingId ||
+            (h.ticker.toUpperCase() === payload.ticker.toUpperCase() &&
+              h.assetClass === payload.assetClass)
+        );
+
         const txRecord: TransactionRecord = {
           id: `tx-${Date.now()}`,
           date: today,
@@ -810,31 +831,37 @@ export default function App() {
           amount: totalCostNative,
           currency: txCurrency,
           walletId: payload.walletId ?? prev.wallets[0]?.id ?? 'w-main',
-          category: `Beli ${ASSET_CLASS_MAP[payload.assetClass].shortLabel}`,
-          holdingId: payload.holdingId,
+          category:
+            payload.recordAsExpense !== false
+              ? 'Pembelian Investasi'
+              : `Beli ${ASSET_CLASS_MAP[payload.assetClass].shortLabel}`,
+          holdingId: existing?.id ?? payload.holdingId,
           ticker: payload.ticker,
           assetClass: payload.assetClass,
           units: purchaseTotalUnits,
           unitPrice: payload.avgBuyPrice,
-          note: payload.note || `Pembelian baru ${purchaseTotalUnits} ${payload.unitLabel} ${payload.ticker}`,
+          note:
+            payload.note ||
+            `Pembelian baru ${purchaseTotalUnits.toLocaleString('id-ID', { maximumFractionDigits: 4 })} ${payload.unitLabel} ${payload.ticker}`,
         };
         nextTransactions = [txRecord, ...nextTransactions];
 
-        const existing = nextHoldings.find(
-          (h) => h.id === payload.holdingId || h.ticker === payload.ticker
-        );
         if (existing) {
           const isValas = payload.assetClass === 'valas' || existing.assetClass === 'valas';
           const prevBreakdown = getValasBalanceBreakdown(existing);
-          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : payload.units;
+          const existingMult = existing.unitLabel === 'lot' ? 100 : 1;
+          const normalizedUnits = isValas
+            ? purchaseTotalUnits
+            : (purchaseTotalUnits * multiplier) / existingMult;
+          const addAvail = isValas ? (payload.availableUnits ?? payload.units) : normalizedUnits;
           const addBlocked = isValas ? (payload.blockedUnits ?? 0) : 0;
           const nextAvail = prevBreakdown.availableUnits + addAvail;
           const nextBlocked = prevBreakdown.blockedUnits + addBlocked;
-          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + payload.units;
+          const totalUnits = isValas ? nextAvail + nextBlocked : existing.units + normalizedUnits;
           const prevUnits = isValas ? prevBreakdown.totalUnits : existing.units;
           const weightedAvg =
             totalUnits > 0
-              ? (prevUnits * existing.avgBuyPrice + purchaseTotalUnits * payload.avgBuyPrice) / totalUnits
+              ? (prevUnits * existing.avgBuyPrice + (isValas ? purchaseTotalUnits : normalizedUnits) * payload.avgBuyPrice) / totalUnits
               : payload.avgBuyPrice;
           nextHoldings = nextHoldings.map((h) =>
             h.id === existing.id

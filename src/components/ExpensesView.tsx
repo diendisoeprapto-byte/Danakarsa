@@ -72,7 +72,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   useEffect(() => {
     if (selectedMonth === 'all') return;
     const hasForSelected = state.transactions.some(
-      (t) => t.type === 'expense' && t.date.startsWith(selectedMonth)
+      (t) =>
+        (t.type === 'expense' ||
+          (t.type === 'buy_investment' &&
+            t.category.trim().toLowerCase() === 'pembelian investasi')) &&
+        t.date.startsWith(selectedMonth)
     );
     if (!hasForSelected) {
       const fallback = getDefaultExpenseMonth(state);

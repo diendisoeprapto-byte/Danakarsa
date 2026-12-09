@@ -1,4 +1,4 @@
-import { FinanceAppState, InvestmentPlanConfig } from '../types/finance';
+import { FinanceAppState, InvestmentPlanConfig, WalletAccount } from '../types/finance';
 import { getCachedForexRates } from '../services/forexClient';
 import { deriveBsiFxRates, migrateMutualFundHoldings } from '../utils/financeMath';
 
@@ -148,6 +148,73 @@ export const DEFAULT_INVESTMENT_PLAN: InvestmentPlanConfig = {
   ],
 };
 
+export const DEFAULT_STANDARD_WALLETS: WalletAccount[] = [
+  {
+    id: 'w-main',
+    name: 'Kas & Rekening Utama',
+    type: 'bank',
+    currency: 'IDR',
+    balance: 24500000,
+    institution: 'Bank Syariah',
+  },
+  {
+    id: 'w-emergency-cash',
+    name: 'Dana Darurat - Kas Likuid',
+    type: 'emergency',
+    currency: 'IDR',
+    balance: 36000000,
+    institution: 'BSI / Bank Jago Syariah',
+  },
+  {
+    id: 'w-emergency-rdpu',
+    name: 'Dana Darurat - RDPU',
+    type: 'emergency',
+    currency: 'IDR',
+    balance: 36000000,
+    institution: 'Bibit / Majoris Syariah',
+  },
+  {
+    id: 'w-rdn',
+    name: 'RDN (Kas Investasi)',
+    type: 'rdn',
+    currency: 'IDR',
+    balance: 15000000,
+    institution: 'Sekuritas Syariah',
+  },
+  {
+    id: 'w-emas',
+    name: 'Tabungan Emas',
+    type: 'bank',
+    currency: 'IDR',
+    balance: 12500000,
+    institution: 'BSI e-Mas / Pegadaian',
+  },
+  {
+    id: 'w-valas',
+    name: 'Tabungan Valas',
+    type: 'bank',
+    currency: 'IDR',
+    balance: 5000000,
+    institution: 'BSI Multicurrency (USD/SGD)',
+  },
+  {
+    id: 'w-zakat',
+    name: 'Pos Zakat & Sedekah',
+    type: 'bank',
+    currency: 'IDR',
+    balance: 2500000,
+    institution: 'Amal Syariah',
+  },
+  {
+    id: 'w-cash',
+    name: 'Dompet Tunai (Cash)',
+    type: 'ewallet',
+    currency: 'IDR',
+    balance: 1500000,
+    institution: 'Dompet Fisik / QRIS',
+  },
+];
+
 export const DEFAULT_FINANCE_STATE: FinanceAppState = {
   market: {
     usdIdrRate: 16000,
@@ -166,57 +233,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
     fxSource: 'open.er-api.com (Utama)',
     fxSyncedAt: '2026-12-07T00:00:00.000Z',
   },
-  wallets: [
-    {
-      id: 'w-main',
-      name: 'Kas & Rekening Utama',
-      type: 'bank',
-      currency: 'IDR',
-      balance: 24500000,
-      institution: 'Bank Syariah',
-    },
-    {
-      id: 'w-emergency',
-      name: 'Dana Darurat',
-      type: 'emergency',
-      currency: 'IDR',
-      balance: 72000000,
-      institution: 'Bank Jago Syariah',
-    },
-    {
-      id: 'w-rdn',
-      name: 'RDN (Kas Investasi)',
-      type: 'rdn',
-      currency: 'IDR',
-      balance: 15000000,
-      institution: 'Sekuritas Syariah',
-    },
-    {
-      id: 'w-emas',
-      name: 'Tabungan Emas',
-      type: 'bank',
-      currency: 'IDR',
-      balance: 12500000,
-      institution: 'Pegadaian / e-Mas',
-    },
-
-    {
-      id: 'w-zakat',
-      name: 'Pos Zakat & Sedekah',
-      type: 'bank',
-      currency: 'IDR',
-      balance: 2500000,
-      institution: 'Amal Syariah',
-    },
-    {
-      id: 'w-cash',
-      name: 'Dompet Tunai (Cash)',
-      type: 'ewallet',
-      currency: 'IDR',
-      balance: 1500000,
-      institution: 'Dompet Fisik / QRIS',
-    },
-  ],
+  wallets: DEFAULT_STANDARD_WALLETS,
   holdings: [
     {
       id: 'h-bbca',
@@ -419,7 +436,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'income',
       amount: 26500000,
       currency: 'IDR',
-      walletId: 'w-bca',
+      walletId: 'w-main',
       category: 'Gaji Bulanan',
       note: 'Pemasukan gaji & tunjangan Desember',
     },
@@ -429,7 +446,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'expense',
       amount: 9800000,
       currency: 'IDR',
-      walletId: 'w-bca',
+      walletId: 'w-main',
       category: 'Kebutuhan Rumah Tangga',
       note: 'Cicilan, utilitas, konsumsi & transportasi',
     },
@@ -439,7 +456,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'buy_investment',
       amount: 5075000,
       currency: 'IDR',
-      walletId: 'w-bca',
+      walletId: 'w-rdn',
       category: 'Pembelian Saham ID',
       holdingId: 'h-bbca',
       ticker: 'BBCA',
@@ -454,7 +471,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'buy_investment',
       amount: 3170000,
       currency: 'IDR',
-      walletId: 'w-bca',
+      walletId: 'w-main',
       category: 'Tabungan e-Emas',
       holdingId: 'h-eemas',
       ticker: 'E-EMAS',
@@ -469,7 +486,7 @@ export const DEFAULT_FINANCE_STATE: FinanceAppState = {
       type: 'buy_investment',
       amount: 542,
       currency: 'USD',
-      walletId: 'w-usd',
+      walletId: 'w-valas',
       category: 'Pembelian ETF US',
       holdingId: 'h-voo',
       ticker: 'VOO',
@@ -564,16 +581,16 @@ export function loadFinanceState(): FinanceAppState {
       bsiSgdSellRateIdr: parsed.market?.bsiSgdSellRateIdr ?? derivedParsedBsi.bsiSgdSellRateIdr,
       bsiFxManualOverride: parsed.market?.bsiFxManualOverride ?? false,
     };
-    const cleanWallets = Array.isArray(parsed.wallets)
-      ? parsed.wallets.filter(
-          (w) =>
-            w.id !== 'w-usd' &&
-            w.id !== 'w-sgd' &&
-            w.type !== 'usd_cash' &&
-            w.id !== 'w-rdn' &&
-            !(w.type === 'rdn' && w.name === 'RDN Investasi')
-        )
-      : DEFAULT_FINANCE_STATE.wallets;
+    const rawWallets =
+      Array.isArray(parsed.wallets) && parsed.wallets.length > 0
+        ? parsed.wallets.filter(
+            (w) =>
+              w.id !== 'w-usd' &&
+              w.id !== 'w-sgd' &&
+              w.type !== 'usd_cash'
+          )
+        : DEFAULT_STANDARD_WALLETS;
+    const cleanWallets = rawWallets.length > 0 ? rawWallets : DEFAULT_STANDARD_WALLETS;
     const rawHoldings = Array.isArray(parsed.holdings)
       ? parsed.holdings
       : DEFAULT_FINANCE_STATE.holdings;

@@ -99,6 +99,7 @@ export interface AssetFormSubmitPayload {
   availableUnits?: number;
   blockedUnits?: number;
   blockedNote?: string;
+  recordAsExpense?: boolean;
 }
 
 export interface MarketAssumptions {
